@@ -147,5 +147,7 @@ export function relativeTime(ts: number, now: number): string {
   const midnight = new Date(now).setHours(0, 0, 0, 0);
   if (ts >= midnight) return `${h} h ago`;
   if (ts >= midnight - 86_400_000) return 'Yesterday';
-  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const date = new Date(ts);
+  const year = date.getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric';
+  return date.toLocaleDateString(undefined, { year, month: 'short', day: 'numeric' });
 }
