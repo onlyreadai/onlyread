@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkFailure, checkFailureAction, checkFailureLine, noticeTitle, operationName, relativeTime, stoppedBy, stoppedLine } from './refusals';
+import { checkFailure, checkFailureAction, checkFailureLine, noticeTitle, operationName, relativeTime, retryKey, stoppedBy, stoppedLine } from './refusals';
 
 describe('operationName', () => {
   it('names a decoded operation in sentence case, without the codes around it', () => {
@@ -91,5 +91,36 @@ describe('operationName for WhatsApp', () => {
     expect(operationName('whatsapp:iq:w[w:g2]')).toBe('Group change');
     expect(operationName('whatsapp:receipt:w[read]')).toBe('Read receipt');
     expect(operationName('whatsapp:iq:w[newthing]')).toBeUndefined();
+  });
+});
+
+describe('retryKey', () => {
+  it('returns the same short lowercase hex key for identical method, address, and body', () => {
+    const url = 'https://www.linkedin.com/voyager/api/messaging/conversations';
+    const body = '{"eventCreate":{"value":"hello-secret-payload"}}';
+    const k1 = retryKey('POST', url, body);
+    const k2 = retryKey('POST', url, body);
+
+    expect(k1).toBe(k2);
+    expect(k1).toMatch(/^[0-9a-f]{1,8}$/);
+    expect(k1).not.toContain('linkedin');
+    expect(k1).not.toContain('voyager');
+    expect(k1).not.toContain('hello-secret-payload');
+  });
+
+  it('produces distinct keys when method, address, or body differs', () => {
+    const url = 'https://example.com/api/messages';
+    const body = '{"text":"hi"}';
+    const base = retryKey('POST', url, body);
+
+    expect(retryKey('PUT', url, body)).not.toBe(base);
+    expect(retryKey('POST', 'https://example.com/api/posts', body)).not.toBe(base);
+    expect(retryKey('POST', url, '{"text":"bye"}')).not.toBe(base);
+  });
+
+  it('treats an omitted body identically to an empty body', () => {
+    const url = 'https://example.com/api/ping';
+    expect(retryKey('POST', url)).toBe(retryKey('POST', url, ''));
+    expect(retryKey('POST', url, undefined)).toBe(retryKey('POST', url, ''));
   });
 });
