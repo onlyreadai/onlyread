@@ -55,11 +55,18 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('[data-demo-again]'
   b.addEventListener('click', () => void send({ type: 'setup:open', step: 'demo' }));
 }
 // Appearance: System / Light / Dark, stored once and applied by every extension page.
+const themePicker = $('theme-seg');
+const themeButtons = Array.from(themePicker.querySelectorAll<HTMLButtonElement>('button[data-theme]'));
 function renderTheme(t: Theme): void {
-  for (const b of document.querySelectorAll<HTMLButtonElement>('#theme-seg button')) {
+  for (const b of themeButtons) {
     const on = b.dataset.theme === t;
     b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on));
+    b.tabIndex = on ? 0 : -1;
   }
+}
+function selectTheme(b: HTMLButtonElement): void {
+  const t = normalizeTheme(b.dataset.theme);
+  renderTheme(t); void setTheme(t);
 }
 // Framed on the Pro account page, the page's own light or dark choice instead (options/framed.ts).
 if (framed) applyTheme(framedTheme());
@@ -68,11 +75,26 @@ else void initTheme().then(renderTheme);
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.theme) renderTheme(normalizeTheme(changes.theme.newValue));
 });
-$('theme-seg').addEventListener('click', (ev) => {
+themePicker.addEventListener('click', (ev) => {
+  const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-theme]');
+  if (b) selectTheme(b);
+});
+themePicker.addEventListener('keydown', (ev) => {
   const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-theme]');
   if (!b) return;
-  const t = normalizeTheme(b.dataset.theme);
-  renderTheme(t); void setTheme(t);
+  const index = themeButtons.indexOf(b);
+  if (index < 0) return;
+  let direction: number;
+  switch (ev.key) {
+    case 'ArrowRight': case 'ArrowDown': direction = 1; break;
+    case 'ArrowLeft': case 'ArrowUp': direction = -1; break;
+    default: return;
+  }
+  const next = themeButtons[(index + direction + themeButtons.length) % themeButtons.length];
+  if (!next) return;
+  ev.preventDefault();
+  selectTheme(next);
+  next.focus();
 });
 
 // ---- Sites
