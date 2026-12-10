@@ -79,6 +79,19 @@ describe('relativeTime', () => {
     expect(relativeTime(new Date(2026, 9, 12, 9, 0).getTime(), now)).toMatch(/12/);
     expect(relativeTime(now + 5000, now)).toBe('Just now');
   });
+  it('adds the year only to a date from an earlier year', () => {
+    const date = (ts: number, year?: 'numeric') => new Date(ts).toLocaleDateString(undefined, { year, month: 'short', day: 'numeric' });
+    const thisYear = new Date(2026, 0, 3, 9, 0).getTime();
+    expect(relativeTime(thisYear, now)).toBe(date(thisYear));
+    const lastYear = new Date(2025, 9, 12, 9, 0).getTime();
+    expect(relativeTime(lastYear, now)).toBe(date(lastYear, 'numeric'));
+    expect(relativeTime(lastYear, now)).not.toBe(date(lastYear));
+    // 31 December seen on 2 January is last year, not two days ago this year.
+    const newYear = new Date(2027, 0, 2, 10, 0).getTime();
+    const newYearsEve = new Date(2026, 11, 31, 20, 0).getTime();
+    expect(relativeTime(newYearsEve, newYear)).toBe(date(newYearsEve, 'numeric'));
+    expect(relativeTime(new Date(2027, 0, 1, 20, 0).getTime(), newYear)).toBe('Yesterday');
+  });
 });
 
 describe('operationName for WhatsApp', () => {
