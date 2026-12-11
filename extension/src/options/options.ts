@@ -350,6 +350,7 @@ const ACTIVITY_SIZES = [5, 10, 25, 50];
 const SIZE_KEY = 'onlyread.activityPageSize';
 let activityLimit = (() => { try { const n = Number(localStorage.getItem(SIZE_KEY)); return ACTIVITY_SIZES.includes(n) ? n : 5; } catch { return 5; } })();
 let activityOffset = 0;
+let announcePageRange = false;
 /** Each site's icon, from the last Sites list, for activity entries that carry none. */
 let siteIcons = new Map<string, string>();
 /** A refusal's time: relative on screen, the exact date and time on hover. */
@@ -417,17 +418,23 @@ function renderPager(a: ActivitySummary): void {
   // The page asked for was past the end (refusals aged out): stay on the last one the service gave.
   if (a.offset < activityOffset) activityOffset = a.offset;
   const total = a.total;
+  const rangeText = total ? `${a.offset + 1}–${a.offset + a.recent.length} of ${total}` : '';
   $('activity-foot').hidden = total <= ACTIVITY_SIZES[0]!;
-  $('activity-range').textContent = total ? `${a.offset + 1}–${a.offset + a.recent.length} of ${total}` : '';
+  $('activity-range').textContent = rangeText;
+  if (announcePageRange) {
+    announcePageRange = false;
+    $('activity-range-status').textContent = rangeText ? `Showing ${rangeText}` : '';
+  }
   $<HTMLSelectElement>('activity-size').value = String(activityLimit);
   $<HTMLButtonElement>('activity-prev').disabled = a.offset === 0;
   $<HTMLButtonElement>('activity-next').disabled = !a.more;
 }
-$('activity-prev').addEventListener('click', () => { activityOffset = Math.max(0, activityOffset - activityLimit); void refresh(true); });
-$('activity-next').addEventListener('click', () => { activityOffset += activityLimit; void refresh(true); });
+$('activity-prev').addEventListener('click', () => { activityOffset = Math.max(0, activityOffset - activityLimit); announcePageRange = true; void refresh(true); });
+$('activity-next').addEventListener('click', () => { activityOffset += activityLimit; announcePageRange = true; void refresh(true); });
 $('activity-size').addEventListener('change', (ev) => {
   activityLimit = Number((ev.target as HTMLSelectElement).value) || 5;
   activityOffset = 0;
+  announcePageRange = true;
   try { localStorage.setItem(SIZE_KEY, String(activityLimit)); } catch { /* not kept */ }
   void refresh(true);
 });
