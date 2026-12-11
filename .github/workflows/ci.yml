@@ -40,7 +40,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e:replay
-      - run: npx playwright test e2e/phase0.spec.ts e2e/phase1.spec.ts
+      - run: npx playwright test e2e/phase0.spec.ts e2e/phase1.spec.ts e2e/support.spec.ts
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
