@@ -112,6 +112,32 @@ test('the settings page lists the account\'s sites and this browser\'s apart, sh
   await options.close();
 });
 
+test('Escape in the Sites search box clears the query and brings back the rows and suggestions, and the field keeps focus', async () => {
+  const options = await optionsPage();
+  // A built-in site switched on is a guarded row to hide; Linear is not listed yet, so it is one of the popular sites.
+  await options.evaluate(() => chrome.runtime.sendMessage({ type: 'site:set', id: 'gmail', enabled: true }));
+  const search = options.locator('#site-search');
+  const gmail = options.locator('#sites .site-row[data-id="gmail"]');
+  const linear = options.locator('#popular-chips .chip[aria-label="Add Linear"]');
+  await expect(gmail).toBeVisible();
+  await expect(linear).toBeVisible();
+  // A query that matches neither hides the row and every suggestion (so the Popular sites block goes too).
+  await search.fill('other');
+  await expect(search).toHaveValue('other');
+  await expect(gmail).toBeHidden();
+  await expect(linear).toBeHidden();
+  await expect(options.locator('#popular')).toBeHidden();
+  // Escape is the browser's own clearing of a search field; the page adds no key handler. The field is empty and
+  // still focused, and the filter lifts.
+  await search.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(search).toBeFocused();
+  await expect(gmail).toBeVisible();
+  await expect(linear).toBeVisible();
+  await expect(options.locator('#popular')).toBeVisible();
+  await options.close();
+});
+
 test('a list that drops a site waits while an agent works; the account is not changed from here', async () => {
   const options = await optionsPage();
   const fixture = options.locator('#account-sites .site-row[data-id="127.0.0.1"]');
