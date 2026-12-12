@@ -112,6 +112,73 @@ test('the settings page lists the account\'s sites and this browser\'s apart, sh
   await options.close();
 });
 
+test('Sites search reports visible guarded sites and suggestions separately', async () => {
+  await h.mock({ managed: { enabled: true, sites: {}, customSites: [FIXTURE] } });
+  await h.syncManaged();
+  const options = await optionsPage();
+  await options.setViewportSize({ width: 360, height: 740 });
+  const search = options.locator('#site-search');
+  const summary = options.locator('#site-search-summary');
+  await expect(options.locator('#account-sites .site-row')).toBeVisible();
+  await expect(summary).toHaveAttribute('role', 'status');
+  await expect(summary).toHaveAttribute('aria-live', 'polite');
+  await expect(summary).toBeEmpty();
+
+  const initialWidth = await options.evaluate(() => document.documentElement.scrollWidth);
+  await search.fill('  OtHeR.Example  ');
+  await expect(summary).toHaveText('1 guarded site, 0 suggestions');
+  await expect(search).toBeFocused();
+  await expect(options.locator('#account-sites .nomatch')).toHaveText('No site here matches your search.');
+  const original = await summary.evaluateHandle((el) => el.firstChild);
+  // An unrelated change refreshes the list without moving focus or repeating the announcement.
+  await options.evaluate(() => chrome.runtime.sendMessage({ type: 'site:set', id: 'reddit', enabled: true }));
+  await expect(options.locator('#sites .site-row[data-id="reddit"]')).toHaveCount(1);
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('  OtHeR.Example  ');
+  expect(await summary.evaluate((el, node) => el.firstChild === node, original)).toBe(true);
+
+  // A different query with the same counts must leave the live region alone.
+  await search.fill('127.0.0.1');
+  await expect(options.locator('#account-sites .site-row')).toBeVisible();
+  expect(await summary.evaluate((el, node) => el.firstChild === node, original)).toBe(true);
+
+  await options.locator('#account-section').evaluate((el) => { el.setAttribute('hidden', ''); });
+  await search.fill('127.0.0');
+  await expect(summary).toHaveText('No matching sites or suggestions.');
+  await options.locator('#account-section').evaluate((el) => { el.removeAttribute('hidden'); });
+  await search.fill('nothing.invalid'.repeat(12));
+  await expect(summary).toHaveText('No matching sites or suggestions.');
+  await expect(options.locator('.nomatch')).toHaveCount(2);
+  expect(await options.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(initialWidth);
+  expect(await options.locator('#guarded-sites').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(options.locator('#popular')).toBeHidden();
+  await search.fill('   ');
+  await expect(summary).toBeEmpty();
+  await expect(options.locator('.nomatch')).toHaveCount(0);
+
+  await search.fill('.');
+  const chips = await options.locator('#popular-chips .chip:visible').count();
+  expect(chips).toBeGreaterThan(1);
+  const rows = await options.locator('.site-row:visible').count();
+  expect(rows).toBeGreaterThan(1);
+  await expect(summary).toHaveText(`${rows} guarded sites, ${chips} suggestions`);
+
+  await search.fill('linear');
+  await expect(summary).toHaveText('0 guarded sites, 1 suggestion');
+  await expect(summary).toBeVisible();
+  expect(await summary.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    return rect.left >= 0 && rect.right <= innerWidth && el.scrollWidth <= el.clientWidth;
+  })).toBe(true);
+  await options.locator('#popular-chips [aria-label="Add Linear"]').click();
+  await expect(options.locator('#sites .site-row[data-id="linear"]')).toBeVisible();
+  await expect(search).toHaveValue('linear');
+  await expect(summary).toHaveText('1 guarded site, 0 suggestions');
+  await search.fill('');
+  await expect(summary).toBeEmpty();
+  await options.close();
+});
+
 test('a list that drops a site waits while an agent works; the account is not changed from here', async () => {
   const options = await optionsPage();
   const fixture = options.locator('#account-sites .site-row[data-id="127.0.0.1"]');
