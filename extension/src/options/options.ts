@@ -192,15 +192,28 @@ const emptyLine = (text: string, cls = '') => textEl('div', `empty ${cls}`.trim(
  *  chips follow the same rule, and their block goes away when no chip is left. */
 function applySearch(): void {
   const q = $<HTMLInputElement>('site-search').value.trim().toLowerCase();
+  let guarded = 0;
   for (const group of [$('account-sites'), $('sites')]) {
     const rows = [...group.querySelectorAll<HTMLElement>('.site-row')];
     for (const r of rows) r.hidden = Boolean(q) && !r.dataset.search?.includes(q);
+    const matches = rows.filter((r) => !r.hidden).length;
+    if (!group.closest('[hidden]')) guarded += matches;
     group.querySelector('.nomatch')?.remove();
-    if (q && rows.length && rows.every((r) => r.hidden)) group.append(emptyLine('No site here matches your search.', 'nomatch'));
+    if (q && rows.length && !matches) group.append(emptyLine('No site here matches your search.', 'nomatch'));
   }
   const chips = [...$('popular-chips').querySelectorAll<HTMLElement>('.chip')];
   for (const chip of chips) chip.hidden = Boolean(q) && !chip.dataset.search?.includes(q);
-  $('popular').hidden = chips.length === 0 || chips.every((chip) => chip.hidden);
+  const suggestions = chips.filter((chip) => !chip.hidden).length;
+  $('popular').hidden = suggestions === 0;
+
+  const summary = $('site-search-summary');
+  let text = '';
+  if (q) {
+    text = guarded || suggestions
+      ? `${guarded} guarded site${guarded === 1 ? '' : 's'}, ${suggestions} suggestion${suggestions === 1 ? '' : 's'}`
+      : 'No matching sites or suggestions.';
+  }
+  if (summary.textContent !== text) summary.textContent = text;
 }
 $('site-search').addEventListener('input', applySearch);
 
