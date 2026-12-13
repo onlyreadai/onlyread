@@ -47,3 +47,44 @@ test('each row shows its exact date and time on hover', async () => {
   expect(await when.getAttribute('title')).toBe(await o.evaluate((iso) => new Date(iso).toLocaleString(), iso as string));
   await o.close();
 });
+
+test('keyboard paging announces the final range without moving focus or repeating on refresh', async () => {
+  const o = await h.ctx.newPage();
+  await o.addInitScript(() => { localStorage.removeItem('onlyread.activityPageSize'); });
+  await o.goto(`chrome-extension://${new URL(h.sw.url()).host}/options.html#activity`);
+  const range = o.locator('#activity-range');
+  const status = o.locator('#activity-range-status');
+  await expect(range).toContainText(/^1–5 of \d+/, { timeout: 15_000 });
+  await expect(status).toHaveAttribute('aria-live', 'polite');
+  await expect(status).toHaveText('');
+
+  const next = o.locator('#activity-next');
+  await next.focus();
+  await o.keyboard.press('Enter');
+  await expect(range).toContainText(/^6–10 of \d+/, { timeout: 15_000 });
+  const expectedNext = `Showing ${(await range.textContent()) ?? ''}`;
+  await expect(status).toHaveText(expectedNext);
+  expect(await o.evaluate(() => document.activeElement?.id)).toBe('activity-next');
+
+  // Routine unchanged refresh must not re-mutate the live region.
+  await o.evaluate(() => {
+    const el = document.getElementById('activity-range-status');
+    (window as unknown as { __statusMutations: number }).__statusMutations = 0;
+    if (el) {
+      new MutationObserver(() => {
+        (window as unknown as { __statusMutations: number }).__statusMutations += 1;
+      }).observe(el, { childList: true, characterData: true, subtree: true });
+    }
+  });
+  await o.waitForTimeout(4000);
+  expect(await o.evaluate(() => (window as unknown as { __statusMutations: number }).__statusMutations)).toBe(0);
+
+  const size = o.locator('#activity-size');
+  await size.focus();
+  await size.selectOption('10');
+  await expect(range).toContainText(/^1–10 of \d+/, { timeout: 15_000 });
+  const expectedSize = `Showing ${(await range.textContent()) ?? ''}`;
+  await expect(status).toHaveText(expectedSize);
+  expect(await o.evaluate(() => document.activeElement?.id)).toBe('activity-size');
+  await o.close();
+});
