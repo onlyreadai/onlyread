@@ -5,13 +5,15 @@ import { test, expect } from '@playwright/test';
 import { Harness } from './helpers';
 
 const h = new Harness(4263);
-test.beforeAll(async () => { await h.start({ mode: 'enforce', reviewBand: 'block' }); });
-test.afterAll(async () => { await h.stop(); });
-
-test('Next and Previous hold while slow refreshes overlap them', async () => {
+test.beforeAll(async () => {
+  await h.start({ mode: 'enforce', reviewBand: 'block' });
   // Thirteen different changes (refusals of one change close together are one row, background/activity.ts).
   for (let i = 0; i < 13; i++) await h.pageFetch('POST', '/graphql', JSON.stringify({ operationName: `MakeItem${i}`, query: `mutation MakeItem${i} { make { id } }` }));
   await h.page.close(); // the fixture page keeps sending; the count holds still without it
+});
+test.afterAll(async () => { await h.stop(); });
+
+test('Next and Previous hold while slow refreshes overlap them', async () => {
   const o = await h.ctx.newPage();
   await o.addInitScript(() => {
     const send = chrome.runtime.sendMessage.bind(chrome.runtime) as (m: unknown) => Promise<unknown>;
