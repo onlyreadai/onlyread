@@ -425,7 +425,7 @@ function renderActivity(a: ActivitySummary | undefined): void {
   renderPager(a);
 }
 
-/** "1–5 of 37", the per-page choice and Previous/Next; hidden while one page holds every refusal. */
+/** "1–5 of 37", the per-page choice and Newest/Previous/Next; hidden while one page holds every refusal. */
 function renderPager(a: ActivitySummary): void {
   // The page asked for was past the end (refusals aged out): stay on the last one the service gave.
   if (a.offset < activityOffset) activityOffset = a.offset;
@@ -433,9 +433,11 @@ function renderPager(a: ActivitySummary): void {
   $('activity-foot').hidden = total <= ACTIVITY_SIZES[0]!;
   $('activity-range').textContent = total ? `${a.offset + 1}–${a.offset + a.recent.length} of ${total}` : '';
   $<HTMLSelectElement>('activity-size').value = String(activityLimit);
+  $<HTMLButtonElement>('activity-newest').disabled = a.offset === 0;
   $<HTMLButtonElement>('activity-prev').disabled = a.offset === 0;
   $<HTMLButtonElement>('activity-next').disabled = !a.more;
 }
+$('activity-newest').addEventListener('click', () => { activityOffset = 0; void refresh(true); });
 $('activity-prev').addEventListener('click', () => { activityOffset = Math.max(0, activityOffset - activityLimit); void refresh(true); });
 $('activity-next').addEventListener('click', () => { activityOffset += activityLimit; void refresh(true); });
 $('activity-size').addEventListener('change', (ev) => {
