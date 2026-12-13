@@ -17,9 +17,41 @@ test('Next and Previous hold while slow refreshes overlap them', async () => {
   const o = await h.ctx.newPage();
   await o.addInitScript(() => {
     const send = chrome.runtime.sendMessage.bind(chrome.runtime) as (m: unknown) => Promise<unknown>;
-    (chrome.runtime as unknown as { sendMessage: (m: { type?: string }) => Promise<unknown> }).sendMessage = async (m) => {
+    // Gate for the Newest check below: hold one older-page answer until Newest has rendered, then let it land
+    // while every other activity answer is frozen, so a late older render cannot be corrected away unobserved.
+    let armed = false;
+    let held = false;
+    let frozen = false;
+    let releaseOlder: () => void = () => {};
+    let olderHeld: Promise<void> = Promise.resolve();
+    let releaseFrozen: () => void = () => {};
+    let frozenGate: Promise<void> = Promise.resolve();
+    (window as unknown as {
+      activityGate: { arm: () => void; freeze: () => void; releaseOlder: () => void; releaseFrozen: () => void; isHeld: () => boolean };
+    }).activityGate = {
+      arm: () => {
+        olderHeld = new Promise<void>((resolve) => { releaseOlder = () => resolve(); });
+        armed = true;
+      },
+      freeze: () => {
+        frozenGate = new Promise<void>((resolve) => { releaseFrozen = () => resolve(); });
+        frozen = true;
+      },
+      releaseOlder: () => releaseOlder(),
+      releaseFrozen: () => releaseFrozen(),
+      isHeld: () => held,
+    };
+    (chrome.runtime as unknown as { sendMessage: (m: { type?: string; offset?: number }) => Promise<unknown> }).sendMessage = async (m) => {
       const answer = await send(m);
-      if (m?.type === 'activity:get') await new Promise((r) => setTimeout(r, 2500));
+      if (m?.type === 'activity:get') {
+        if (armed && m.offset === 10 && !held) {
+          held = true;
+          await olderHeld;
+        } else {
+          await new Promise((r) => setTimeout(r, 2500));
+          if (frozen) await frozenGate;
+        }
+      }
       return answer;
     };
   });
@@ -41,11 +73,21 @@ test('Next and Previous hold while slow refreshes overlap them', async () => {
   await o.locator('#activity-next').click();
   await expect(range).toContainText(/^11–\d+ of/, { timeout: 15_000 });
   await expect(o.locator('#activity-newest')).toBeEnabled();
+  // Hold the next older-page answer (the periodic refresh asks for offset 10 while this page is shown) until
+  // Newest has rendered, so its landing is observed below instead of guessed at with a wait.
+  await o.evaluate(() => (window as unknown as { activityGate: { arm: () => void } }).activityGate.arm());
+  await expect.poll(() => o.evaluate(() => (window as unknown as { activityGate: { isHeld: () => boolean } }).activityGate.isHeld()), { timeout: 15_000 }).toBe(true);
   // Jumping back goes through the same refresh path: a late answer for the page just left must not bounce it back.
   await o.locator('#activity-newest').click();
   await expect(range).toContainText(/^1–10 of/, { timeout: 15_000 });
   await expect(o.locator('#activity-newest')).toBeDisabled();
   await expect(o.locator('#activity-size')).toHaveValue('10');
+  // Freeze every other activity answer, then release the held older one. This next read is a separate task, after
+  // the released answer's refresh has run, and no newer answer can render in between to correct a bounce away.
+  await o.evaluate(() => (window as unknown as { activityGate: { freeze: () => void } }).activityGate.freeze());
+  await o.evaluate(() => (window as unknown as { activityGate: { releaseOlder: () => void } }).activityGate.releaseOlder());
+  expect(await range.textContent()).toMatch(/^1–10 of /);
+  await o.evaluate(() => (window as unknown as { activityGate: { releaseFrozen: () => void } }).activityGate.releaseFrozen());
   await o.waitForTimeout(7000); // several overlapping refreshes, each answered late
   await expect(range).toContainText(/^1–10 of/);
   await expect(o.locator('#activity-size')).toHaveValue('10');
