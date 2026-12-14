@@ -407,6 +407,10 @@ export interface SupportItem { key: string; siteName: string; what: string; /** 
 
 export interface SupportList { items: SupportItem[]; context: Omit<SupportReport, 'note' | 'email' | 'requests'>; email?: string }
 
+/** A picked refusal as the dialog previewed it, sent back with Send so the background can check the report it
+ *  rebuilds from the log still carries exactly what the person saw (support.ts buildReport). */
+export interface SupportPreview { key: string; request: SupportRequest }
+
 export interface Observation {
   ts: number;
   requestId: string;
@@ -560,8 +564,9 @@ export type Message =
   /** options → background: a refusal as a support report would carry it (background/support.ts): the one with `key`,
    *  or the newest. */
   | { type: 'support:list'; key?: string }
-  /** options → background: send the chosen refusals (by `key`) to OnlyRead support, with the person's note and email. */
-  | { type: 'support:send'; keys: string[]; note?: string; email?: string }
+  /** options → background: send the chosen refusals (by `key`, with the previewed snapshot of each) to OnlyRead
+   *  support, with the person's note and email. */
+  | { type: 'support:send'; keys: string[]; previewed: SupportPreview[]; note?: string; email?: string }
   | { type: 'audit:clear' }
   | { type: 'observations:list' }
   | { type: 'observations:clear' }

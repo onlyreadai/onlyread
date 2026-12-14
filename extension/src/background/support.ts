@@ -3,7 +3,7 @@
 // the log's entries with their addresses masked here (secret-named query values, token-like runs) and their body
 // previews as the log keeps them (already redacted when recorded, at most 2 KB), a body of bytes named as one instead
 // (BINARY_PREVIEW). Pure: the log, the sites and the settings in.
-import type { AuditEntry, Policy, SiteView, SupportItem, SupportList, SupportReport, SupportRequest } from '../shared/types';
+import type { AuditEntry, Policy, SiteView, SupportItem, SupportList, SupportPreview, SupportReport, SupportRequest } from '../shared/types';
 import { operationName, stoppedBy } from '../shared/refusals';
 import { entryKey, isRefusal } from './activity';
 import { binaryBody, isTargetHost } from './decision';
@@ -154,12 +154,31 @@ export function cleanEmail(v: unknown): string | undefined {
   return t.length <= EMAIL_MAX && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t) ? t : undefined;
 }
 
-/** The report for the refusals picked by key, or why there is none (a picked key no longer in the log is stale). */
-export function buildReport(items: SupportItem[], keys: string[], context: SupportList['context'], note?: string, email?: string): SupportReport | { error: string } {
+/** A value as JSON with object keys sorted, so two report entries compare by their exact content alone. */
+function exactJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(exactJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${JSON.stringify(k)}:${exactJson(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'undefined';
+}
+
+/** The report for the refusals picked by key, or why there is none. `previewed` is the snapshot of the picked
+ *  entries as the dialog showed them; the report is built from the log as it now stands, so it goes out only
+ *  when every picked entry still resolves and its exact report content matches the snapshot. */
+export function buildReport(items: SupportItem[], keys: string[], previewed: SupportPreview[], context: SupportList['context'], note?: string, email?: string): SupportReport | { error: string } {
   const picked = new Set(keys);
-  // A picked key the log no longer resolves is a stale selection: refuse rather than send a subset of what was
-  // previewed (or, worse, whatever now sits in its place), and let the person refresh the list.
-  if (keys.some((k) => !items.some((i) => i.key === k))) return { error: 'The activity log changed since this list was shown. Close and reopen the report to refresh it.' };
+  const snapshot = new Map(previewed.map((p) => [p.key, p.request]));
+  // A picked key the log no longer resolves, one without a previewed snapshot (or with two), or one whose
+  // rebuilt content differs from the snapshot — the key's hash alone cannot promise it is the entry the person
+  // saw — is a stale selection: refuse rather than send a subset of what was previewed (or, worse, whatever
+  // now sits in its place), and let the person refresh the list.
+  const stale = snapshot.size !== previewed.length || previewed.some((p) => !picked.has(p.key))
+    || keys.some((k) => {
+      const item = items.find((i) => i.key === k);
+      return !item || !snapshot.has(k) || exactJson(item.request) !== exactJson(snapshot.get(k));
+    });
+  if (stale) return { error: 'The activity log changed since this list was shown. Close and reopen the report to refresh it.' };
   const requests = items.filter((i) => picked.has(i.key)).map((i) => i.request);
   if (!requests.length) return { error: 'Pick at least one refused request.' };
   const n = typeof note === 'string' ? storable(note.trim(), NOTE_MAX) : '';

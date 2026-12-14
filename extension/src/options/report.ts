@@ -123,7 +123,7 @@ async function sendReport(): Promise<void> {
   btn.disabled = true;
   result('Sending…');
   const r = await send<{ ok: true; id: string } | { ok: false; error: string }>({
-    type: 'support:send', keys: chosen().map((i) => i.key), note: $<HTMLTextAreaElement>('report-note').value, email: $<HTMLInputElement>('report-email').value,
+    type: 'support:send', keys: chosen().map((i) => i.key), previewed: chosen().map((i) => ({ key: i.key, request: i.request })), note: $<HTMLTextAreaElement>('report-note').value, email: $<HTMLInputElement>('report-email').value,
   }).catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
   sending = false;
   if (r.ok) {

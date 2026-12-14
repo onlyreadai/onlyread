@@ -1,5 +1,5 @@
 // Messages from the popup, the options and setup pages and the content script.
-import type { AccountEdit, Message, Policy, SiteView, Status, SupportList } from '../shared/types';
+import type { AccountEdit, Message, Policy, SiteView, Status, SupportList, SupportPreview } from '../shared/types';
 import { writeConsent } from './consent';
 import { afterDemoPolicy, beginDemo, demoExpired, demoPolicy, demoState, endDemo, onDemoSite, setDemoTab, whenDemoStops } from './demo';
 import { DEMO_SITES, demoSite } from '../shared/demo-sites';
@@ -1167,8 +1167,13 @@ async function supportContextNow(): Promise<Omit<SupportList, 'items'>> {
 /** Sends the picked refusals to OnlyRead support; answers with the report's id, or why it was not sent. */
 async function sendSupport(msg: Of<'support:send'>): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const keys = Array.isArray(msg.keys) ? msg.keys.filter((k) => typeof k === 'string') : [];
+  // The dialog's snapshot of the picked entries as previewed; anything malformed is dropped, and buildReport
+  // then refuses the send as unverifiable rather than trusting the keys alone.
+  const previewed: SupportPreview[] = Array.isArray(msg.previewed)
+    ? msg.previewed.filter((p) => p && typeof p.key === 'string' && p.request && typeof p.request === 'object')
+    : [];
   const items = supportItems(await audit.list(), listSites(S.policy), keys);
-  const report = buildReport(items, keys, (await supportContextNow()).context, msg.note, msg.email);
+  const report = buildReport(items, keys, previewed, (await supportContextNow()).context, msg.note, msg.email);
   if ('error' in report) return { ok: false, error: report.error };
   try {
     const id = await cloudClient().sendSupport(report);
