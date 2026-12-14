@@ -41,6 +41,8 @@ test('bulk selection updates the open preview and Enter sends only the selected 
   const clearSelection = dialog.getByRole('button', { name: 'Clear selection' });
   const send = dialog.getByRole('button', { name: 'Send to Support', exact: true });
   const preview = dialog.locator('#report-preview');
+  const selectionCount = dialog.locator('#report-selection-count');
+  await expect(selectionCount).toHaveText('2 of 2 requests selected');
   const email = dialog.locator('#report-email');
   await expect(send).toBeEnabled();
   await expect(selectAll).toHaveAttribute('type', 'button');
@@ -57,6 +59,7 @@ test('bulk selection updates the open preview and Enter sends only the selected 
     await expect(boxes.nth(1)).not.toBeChecked();
     await expect(preview).toBeVisible();
     await expect(preview).toContainText('"requests": []');
+    await expect(selectionCount).toHaveText('0 of 2 requests selected');
     await expect(send).toBeDisabled();
 
     if (activation === 'click') await selectAll.click();
@@ -66,6 +69,7 @@ test('bulk selection updates the open preview and Enter sends only the selected 
     await expect(boxes.nth(1)).toBeChecked();
     await expect(preview).toContainText('"method": "DELETE"');
     await expect(preview).toContainText('"method": "PUT"');
+    await expect(selectionCount).toHaveText('2 of 2 requests selected');
     await expect(send).toBeEnabled();
   }
   expect(await reports()).toHaveLength(0);
@@ -85,6 +89,7 @@ test('bulk selection updates the open preview and Enter sends only the selected 
   await expect(preview).toContainText('"method": "PUT"');
 
   await boxes.nth(1).uncheck();
+  await expect(selectionCount).toHaveText('1 of 2 requests selected');
   await expect(preview).not.toContainText('"method": "PUT"');
   await o.locator('#report-note').fill('deleting is a read here, honestly');
   await email.fill('reporter@example.com');
@@ -121,6 +126,7 @@ test('#report hides bulk selection with zero or one refusal', async () => {
   expect(new URL(o.url()).hash).toBe('#activity');
   await expect(boxes).toHaveCount(0);
   await expect(selection).toBeHidden();
+  await expect(dialog.locator('#report-selection-count')).toBeHidden();
   await expect(send).toBeDisabled();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(dialog).toBeHidden();

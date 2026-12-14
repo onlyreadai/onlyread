@@ -41,8 +41,16 @@ function report(): SupportReport | undefined {
   return { ...(note ? { note } : {}), ...(email ? { email } : {}), ...list.context, requests: chosen().map((i) => i.request) };
 }
 
+/** "2 of 3 requests selected" beside the bulk controls, announced politely when it changes. */
+function selectionCount(): void {
+  const text = `${chosen().length} of ${list?.items.length ?? 0} requests selected`;
+  const count = $('report-selection-count');
+  if (count.textContent !== text) count.textContent = text;
+}
+
 /** "What is sent", and Send only with something ticked. */
 function preview(): void {
+  selectionCount();
   if (!sent) $<HTMLButtonElement>('report-send').disabled = sending || chosen().length === 0;
   if ($<HTMLDetailsElement>('report-details').open) $('report-preview').textContent = JSON.stringify(report(), null, 2);
 }
