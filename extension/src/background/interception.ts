@@ -105,9 +105,6 @@ export function onSocketRefusal(tabId: number, url: string, shape: string, enfor
   const entry: AuditEntry = {
     kind: 'decision', ts: Date.now(), tabId, method: 'WS', url: `wss://${host}/ws/chat`, resourceType: 'websocket',
     verdict: 'block', source: 'rule', reason: 'decoded-write', mode: policy.mode, enforced,
-    // A socket refusal has no interception id of its own; without one, two refusals for the same host in the
-    // same millisecond share an entry key (activity.ts entryKey) and the report dialog cannot tell them apart.
-    requestId: crypto.randomUUID(),
     fingerprint: `WS ${host}/ws/chat ${shape}`, bodyShape: shape,
   };
   void audit.record(entry);

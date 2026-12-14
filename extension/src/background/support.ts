@@ -86,46 +86,25 @@ export const BURST_MS = 10_000;
  *  `entries` is the log newest first. */
 export function supportItems(entries: AuditEntry[], sites: SiteView[], keys?: string[]): SupportItem[] {
   const refusals = entries.filter(isRefusal);
-  const keyOf = numberedKeys(refusals);
   const picked = keys ? new Set(keys) : undefined;
-  return items(picked ? refusals.filter((e) => picked.has(keyOf.get(e)!)) : refusals.slice(0, SUPPORT_MAX), sites, keyOf);
+  return (picked ? refusals.filter((e) => picked.has(entryKey(e))) : refusals.slice(0, SUPPORT_MAX)).map((e) => item(e, sites));
 }
 
 /** A refusal and the rest of its burst, for the report dialog: the one named by `key` (else the newest), then the other
  *  refusals of the same tab within BURST_MS of it, newest first, at most SUPPORT_MAX in all. */
 export function supportBurst(entries: AuditEntry[], sites: SiteView[], key?: string): SupportItem[] {
   const refusals = entries.filter(isRefusal);
-  const keyOf = numberedKeys(refusals);
-  const target = key ? refusals.find((e) => keyOf.get(e) === key) : refusals[0];
+  const target = key ? refusals.find((e) => entryKey(e) === key) : refusals[0];
   if (!target) return [];
   const rest = refusals.filter((e) => e !== target && e.tabId === target.tabId && Math.abs(e.ts - target.ts) <= BURST_MS);
-  return items([target, ...rest].slice(0, SUPPORT_MAX), sites, keyOf);
-}
-
-/** Each refusal's own key, numbered over the whole log: entries logged before socket refusals carried an id can
- *  share an entry key (same host, same millisecond), and the dialog's checkboxes are told apart by key alone, so
- *  a repeat of a key is numbered. The first keeps the plain key an Activity row names. Numbering over the whole
- *  log, not one list, is what lets Send (supportItems) resolve the very keys the dialog (supportBurst) showed. */
-function numberedKeys(refusals: AuditEntry[]): Map<AuditEntry, string> {
-  const seen = new Map<string, number>();
-  return new Map(refusals.map((e) => {
-    const base = entryKey(e);
-    const n = (seen.get(base) ?? 0) + 1;
-    seen.set(base, n);
-    return [e, n === 1 ? base : `${base}#${n}`] as const;
-  }));
-}
-
-/** The refusals as items, each under its numbered key. */
-function items(entries: AuditEntry[], sites: SiteView[], keyOf: Map<AuditEntry, string>): SupportItem[] {
-  return entries.map((e) => item(e, sites, keyOf.get(e)!));
+  return [target, ...rest].slice(0, SUPPORT_MAX).map((e) => item(e, sites));
 }
 
 /** One refusal as the dialog shows it and a report carries it. */
-function item(e: AuditEntry, sites: SiteView[], key: string): SupportItem {
+function item(e: AuditEntry, sites: SiteView[]): SupportItem {
   const host = hostOf(e.url);
   const siteName = sites.find((s) => isTargetHost(host, s.domains))?.name ?? (host.replace(/^www\./, '') || 'a site');
-  return { key, siteName, what: operationName(e.bodyShape) ?? `A change on ${siteName}`, by: stoppedBy(e).text, request: supportRequest(e) };
+  return { key: entryKey(e), siteName, what: operationName(e.bodyShape) ?? `A change on ${siteName}`, by: stoppedBy(e).text, request: supportRequest(e) };
 }
 
 /** An email the person typed, when it looks like one. */
