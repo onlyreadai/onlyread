@@ -82,6 +82,15 @@ describe('support reports', () => {
     expect(BURST_MS).toBeGreaterThanOrEqual(5000);
   });
 
+  it('gives same-millisecond socket refusals distinct keys, so one can be unticked without the other', () => {
+    const socket = (shape: string) => entry({ ts: 11_000, method: 'WS', url: 'wss://www.linkedin.com/ws/chat', reason: 'decoded-write', bodyShape: shape });
+    const burst = supportBurst([socket('a'), socket('b')], sites);
+    expect(burst).toHaveLength(2);
+    expect(new Set(burst.map((i) => i.key)).size).toBe(2);
+    const r = buildReport(burst, [burst[1]!.key], context);
+    expect(r).toMatchObject({ requests: [{ bodyShape: 'b' }] });
+  });
+
   it('builds the report from the picked refusals, with the note and a well-formed email', () => {
     const items = supportItems([entry({ ts: 2 }), entry({ ts: 1 })], sites);
     const r = buildReport(items, [items[1]!.key, 'gone'], context, '  liking a post ', ' me@example.com ');

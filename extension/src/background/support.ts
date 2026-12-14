@@ -87,7 +87,7 @@ export const BURST_MS = 10_000;
 export function supportItems(entries: AuditEntry[], sites: SiteView[], keys?: string[]): SupportItem[] {
   const refusals = entries.filter(isRefusal);
   const picked = keys ? new Set(keys) : undefined;
-  return (picked ? refusals.filter((e) => picked.has(entryKey(e))) : refusals.slice(0, SUPPORT_MAX)).map((e) => item(e, sites));
+  return items(picked ? refusals.filter((e) => picked.has(entryKey(e))) : refusals.slice(0, SUPPORT_MAX), sites);
 }
 
 /** A refusal and the rest of its burst, for the report dialog: the one named by `key` (else the newest), then the other
@@ -97,14 +97,27 @@ export function supportBurst(entries: AuditEntry[], sites: SiteView[], key?: str
   const target = key ? refusals.find((e) => entryKey(e) === key) : refusals[0];
   if (!target) return [];
   const rest = refusals.filter((e) => e !== target && e.tabId === target.tabId && Math.abs(e.ts - target.ts) <= BURST_MS);
-  return [target, ...rest].slice(0, SUPPORT_MAX).map((e) => item(e, sites));
+  return items([target, ...rest].slice(0, SUPPORT_MAX), sites);
+}
+
+/** The refusals as items, each with its own key: entries logged before socket refusals carried an id can share
+ *  an entry key (same host, same millisecond), and the dialog's checkboxes are told apart by key alone, so a
+ *  repeat of a key within one list is numbered. The first keeps the plain key an Activity row names. */
+function items(entries: AuditEntry[], sites: SiteView[]): SupportItem[] {
+  const seen = new Map<string, number>();
+  return entries.map((e) => {
+    const base = entryKey(e);
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    return item(e, sites, n === 1 ? base : `${base}#${n}`);
+  });
 }
 
 /** One refusal as the dialog shows it and a report carries it. */
-function item(e: AuditEntry, sites: SiteView[]): SupportItem {
+function item(e: AuditEntry, sites: SiteView[], key: string): SupportItem {
   const host = hostOf(e.url);
   const siteName = sites.find((s) => isTargetHost(host, s.domains))?.name ?? (host.replace(/^www\./, '') || 'a site');
-  return { key: entryKey(e), siteName, what: operationName(e.bodyShape) ?? `A change on ${siteName}`, by: stoppedBy(e).text, request: supportRequest(e) };
+  return { key, siteName, what: operationName(e.bodyShape) ?? `A change on ${siteName}`, by: stoppedBy(e).text, request: supportRequest(e) };
 }
 
 /** An email the person typed, when it looks like one. */
