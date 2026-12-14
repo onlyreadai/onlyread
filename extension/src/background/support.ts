@@ -86,31 +86,39 @@ export const BURST_MS = 10_000;
  *  `entries` is the log newest first. */
 export function supportItems(entries: AuditEntry[], sites: SiteView[], keys?: string[]): SupportItem[] {
   const refusals = entries.filter(isRefusal);
+  const keyOf = numberedKeys(refusals);
   const picked = keys ? new Set(keys) : undefined;
-  return items(picked ? refusals.filter((e) => picked.has(entryKey(e))) : refusals.slice(0, SUPPORT_MAX), sites);
+  return items(picked ? refusals.filter((e) => picked.has(keyOf.get(e)!)) : refusals.slice(0, SUPPORT_MAX), sites, keyOf);
 }
 
 /** A refusal and the rest of its burst, for the report dialog: the one named by `key` (else the newest), then the other
  *  refusals of the same tab within BURST_MS of it, newest first, at most SUPPORT_MAX in all. */
 export function supportBurst(entries: AuditEntry[], sites: SiteView[], key?: string): SupportItem[] {
   const refusals = entries.filter(isRefusal);
-  const target = key ? refusals.find((e) => entryKey(e) === key) : refusals[0];
+  const keyOf = numberedKeys(refusals);
+  const target = key ? refusals.find((e) => keyOf.get(e) === key) : refusals[0];
   if (!target) return [];
   const rest = refusals.filter((e) => e !== target && e.tabId === target.tabId && Math.abs(e.ts - target.ts) <= BURST_MS);
-  return items([target, ...rest].slice(0, SUPPORT_MAX), sites);
+  return items([target, ...rest].slice(0, SUPPORT_MAX), sites, keyOf);
 }
 
-/** The refusals as items, each with its own key: entries logged before socket refusals carried an id can share
- *  an entry key (same host, same millisecond), and the dialog's checkboxes are told apart by key alone, so a
- *  repeat of a key within one list is numbered. The first keeps the plain key an Activity row names. */
-function items(entries: AuditEntry[], sites: SiteView[]): SupportItem[] {
+/** Each refusal's own key, numbered over the whole log: entries logged before socket refusals carried an id can
+ *  share an entry key (same host, same millisecond), and the dialog's checkboxes are told apart by key alone, so
+ *  a repeat of a key is numbered. The first keeps the plain key an Activity row names. Numbering over the whole
+ *  log, not one list, is what lets Send (supportItems) resolve the very keys the dialog (supportBurst) showed. */
+function numberedKeys(refusals: AuditEntry[]): Map<AuditEntry, string> {
   const seen = new Map<string, number>();
-  return entries.map((e) => {
+  return new Map(refusals.map((e) => {
     const base = entryKey(e);
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
-    return item(e, sites, n === 1 ? base : `${base}#${n}`);
-  });
+    return [e, n === 1 ? base : `${base}#${n}`] as const;
+  }));
+}
+
+/** The refusals as items, each under its numbered key. */
+function items(entries: AuditEntry[], sites: SiteView[], keyOf: Map<AuditEntry, string>): SupportItem[] {
+  return entries.map((e) => item(e, sites, keyOf.get(e)!));
 }
 
 /** One refusal as the dialog shows it and a report carries it. */

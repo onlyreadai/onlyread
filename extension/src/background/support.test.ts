@@ -84,11 +84,15 @@ describe('support reports', () => {
 
   it('gives same-millisecond socket refusals distinct keys, so one can be unticked without the other', () => {
     const socket = (shape: string) => entry({ ts: 11_000, method: 'WS', url: 'wss://www.linkedin.com/ws/chat', reason: 'decoded-write', bodyShape: shape });
-    const burst = supportBurst([socket('a'), socket('b')], sites);
+    const log = [socket('a'), socket('b')];
+    const burst = supportBurst(log, sites);
     expect(burst).toHaveLength(2);
     expect(new Set(burst.map((i) => i.key)).size).toBe(2);
     const r = buildReport(burst, [burst[1]!.key], context);
     expect(r).toMatchObject({ requests: [{ bodyShape: 'b' }] });
+    // Send rebuilds the items from the log by the keys the dialog showed: the numbered one must resolve there too.
+    const rebuilt = supportItems(log, sites, [burst[1]!.key]);
+    expect(buildReport(rebuilt, [burst[1]!.key], context)).toMatchObject({ requests: [{ bodyShape: 'b' }] });
   });
 
   it('builds the report from the picked refusals, with the note and a well-formed email', () => {
