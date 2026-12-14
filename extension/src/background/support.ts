@@ -86,7 +86,7 @@ export const BURST_MS = 10_000;
  *  `entries` is the log newest first. */
 export function supportItems(entries: AuditEntry[], sites: SiteView[], keys?: string[]): SupportItem[] {
   const refusals = entries.filter(isRefusal);
-  const keyOf = numberedKeys(refusals);
+  const keyOf = stableKeys(refusals);
   const picked = keys ? new Set(keys) : undefined;
   return items(picked ? refusals.filter((e) => picked.has(keyOf.get(e)!)) : refusals.slice(0, SUPPORT_MAX), sites, keyOf);
 }
@@ -95,28 +95,47 @@ export function supportItems(entries: AuditEntry[], sites: SiteView[], keys?: st
  *  refusals of the same tab within BURST_MS of it, newest first, at most SUPPORT_MAX in all. */
 export function supportBurst(entries: AuditEntry[], sites: SiteView[], key?: string): SupportItem[] {
   const refusals = entries.filter(isRefusal);
-  const keyOf = numberedKeys(refusals);
-  const target = key ? refusals.find((e) => keyOf.get(e) === key) : refusals[0];
+  const keyOf = stableKeys(refusals);
+  // An Activity row names its entry by the plain entry key; the dialog's own keys are the stable ones below.
+  const target = key ? refusals.find((e) => keyOf.get(e) === key) ?? refusals.find((e) => entryKey(e) === key) : refusals[0];
   if (!target) return [];
   const rest = refusals.filter((e) => e !== target && e.tabId === target.tabId && Math.abs(e.ts - target.ts) <= BURST_MS);
   return items([target, ...rest].slice(0, SUPPORT_MAX), sites, keyOf);
 }
 
-/** Each refusal's own key, numbered over the whole log: entries logged before socket refusals carried an id can
- *  share an entry key (same host, same millisecond), and the dialog's checkboxes are told apart by key alone, so
- *  a repeat of a key is numbered. The first keeps the plain key an Activity row names. Numbering over the whole
- *  log, not one list, is what lets Send (supportItems) resolve the very keys the dialog (supportBurst) showed. */
-function numberedKeys(refusals: AuditEntry[]): Map<AuditEntry, string> {
+/** Each refusal's own key, stable while the dialog is open: entries logged before socket refusals carried an id
+ *  can share an entry key (same host, same millisecond), and numbering them by their place in the log would
+ *  renumber the previewed ones when a new refusal lands at the head of the log before Send, so Send could carry
+ *  an entry the person never ticked. Instead the key carries a hash of what the report would send for the entry
+ *  (and its tab), which no log change alters; entries identical even in that are numbered from the oldest, so a
+ *  new one takes the next number and the previewed keys keep naming the same entries. */
+function stableKeys(refusals: AuditEntry[]): Map<AuditEntry, string> {
   const seen = new Map<string, number>();
-  return new Map(refusals.map((e) => {
-    const base = entryKey(e);
+  const keyOf = new Map<AuditEntry, string>();
+  for (const e of [...refusals].reverse()) { // oldest first, so numbering survives new entries at the head
+    const base = `${entryKey(e)}#${contentHash(e)}`;
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
-    return [e, n === 1 ? base : `${base}#${n}`] as const;
-  }));
+    keyOf.set(e, `${base}.${n}`);
+  }
+  return keyOf;
 }
 
-/** The refusals as items, each under its numbered key. */
+/** A short hash of what a report carries for the entry, and its tab: two entries the dialog must tell apart
+ *  differ here, and one entry's hash never changes. */
+function contentHash(e: AuditEntry): string {
+  const text = JSON.stringify([e.tabId, supportRequest(e)]);
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    a = Math.imul(a ^ code, 0x01000193);
+    b = Math.imul(b ^ code, 0x85ebca6b);
+  }
+  return ((a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0'));
+}
+
+/** The refusals as items, each under its stable key. */
 function items(entries: AuditEntry[], sites: SiteView[], keyOf: Map<AuditEntry, string>): SupportItem[] {
   return entries.map((e) => item(e, sites, keyOf.get(e)!));
 }
@@ -135,9 +154,12 @@ export function cleanEmail(v: unknown): string | undefined {
   return t.length <= EMAIL_MAX && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t) ? t : undefined;
 }
 
-/** The report for the refusals picked by key (those no longer in the log are left out), or why there is none. */
+/** The report for the refusals picked by key, or why there is none (a picked key no longer in the log is stale). */
 export function buildReport(items: SupportItem[], keys: string[], context: SupportList['context'], note?: string, email?: string): SupportReport | { error: string } {
   const picked = new Set(keys);
+  // A picked key the log no longer resolves is a stale selection: refuse rather than send a subset of what was
+  // previewed (or, worse, whatever now sits in its place), and let the person refresh the list.
+  if (keys.some((k) => !items.some((i) => i.key === k))) return { error: 'The activity log changed since this list was shown. Close and reopen the report to refresh it.' };
   const requests = items.filter((i) => picked.has(i.key)).map((i) => i.request);
   if (!requests.length) return { error: 'Pick at least one refused request.' };
   const n = typeof note === 'string' ? storable(note.trim(), NOTE_MAX) : '';

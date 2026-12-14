@@ -61,7 +61,8 @@ describe('support reports', () => {
     expect(supportItems(Array.from({ length: SUPPORT_MAX + 5 }, (_, i) => entry({ ts: i })), sites)).toHaveLength(SUPPORT_MAX);
     // An Activity row's report: the refusal it names, however far down the log.
     const log = Array.from({ length: SUPPORT_MAX + 5 }, (_, i) => entry({ ts: 1000 - i }));
-    const oldest = supportItems(log, sites, [entryKey(log.at(-1)!)]);
+    const oldestKey = supportBurst(log, sites, entryKey(log.at(-1)!))[0]!.key;
+    const oldest = supportItems(log, sites, [oldestKey]);
     expect(oldest.map((i) => i.request.ts)).toEqual([1000 - SUPPORT_MAX - 4]);
     expect(supportItems(log, sites, ['gone'])).toEqual([]);
   });
@@ -95,9 +96,23 @@ describe('support reports', () => {
     expect(buildReport(rebuilt, [burst[1]!.key], context)).toMatchObject({ requests: [{ bodyShape: 'b' }] });
   });
 
+  it('sends only the previewed entries when the log changes while the dialog is open', () => {
+    const socket = (shape: string) => entry({ ts: 11_000, method: 'WS', url: 'wss://www.linkedin.com/ws/chat', reason: 'decoded-write', bodyShape: shape });
+    const preview = supportBurst([socket('a'), socket('b')], sites);
+    const picked = [preview[1]!.key]; // only 'b' ticked
+    // A third same-millisecond refusal lands at the head of the log before Send: it must not renumber 'b' onto
+    // the unticked 'a', and 'c' itself was never previewed.
+    const changed = [socket('c'), socket('a'), socket('b')];
+    const rebuilt = supportItems(changed, sites, picked);
+    expect(buildReport(rebuilt, picked, context)).toMatchObject({ requests: [{ bodyShape: 'b' }] });
+    // And a picked entry that has left the log is stale: refused, not silently dropped or replaced.
+    const gone = supportItems([socket('c'), socket('a')], sites, picked);
+    expect(buildReport(gone, picked, context)).toEqual({ error: expect.stringContaining('refresh') });
+  });
+
   it('builds the report from the picked refusals, with the note and a well-formed email', () => {
     const items = supportItems([entry({ ts: 2 }), entry({ ts: 1 })], sites);
-    const r = buildReport(items, [items[1]!.key, 'gone'], context, '  liking a post ', ' me@example.com ');
+    const r = buildReport(items, [items[1]!.key], context, '  liking a post ', ' me@example.com ');
     expect(r).toMatchObject({ note: 'liking a post', email: 'me@example.com', extension: { version: '1.0.0', build: 'release', mode: 'enforce' }, requests: [{ ts: 1 }] });
     expect(buildReport(items, ['gone'], context)).toEqual({ error: expect.any(String) });
     expect(buildReport(items, [items[0]!.key], context, '', 'not an email')).toEqual({ error: expect.any(String) });
