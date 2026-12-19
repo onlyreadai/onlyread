@@ -217,6 +217,25 @@ function applySearch(): void {
 }
 $('site-search').addEventListener('input', applySearch);
 
+/** Pressing `/` anywhere outside a form field or open dialog jumps focus to the Sites search box. */
+document.addEventListener('keydown', (e) => {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+  const target = e.target;
+  if (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  ) {
+    return;
+  }
+  if (document.querySelector('dialog[open]')) return;
+  const search = $<HTMLInputElement>('site-search');
+  if (search.closest('[hidden]')) return;
+  e.preventDefault();
+  search.focus();
+});
+
 /** Built-in sites shown on this visit: one switched off stays in the list (off) until the page is opened again, so a
  *  row never vanishes under the click that switched it. */
 const shownBuiltins = new Set<string>();
