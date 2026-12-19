@@ -9,7 +9,9 @@ from fingerprint import fingerprint, fingerprint_observation
 
 class JsonlTests(unittest.TestCase):
     def setUp(self):
-        self.dir = pathlib.Path(tempfile.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = pathlib.Path(tmp.name)
 
     def test_read_missing_file_is_empty(self):
         self.assertEqual(read_jsonl(self.dir / "absent.jsonl"), [])
@@ -92,7 +94,9 @@ PREVIEW = FULL_BODY[:30]
 
 class SessionLoadTests(unittest.TestCase):
     def write_session(self, decisions, observations, config=None):
-        d = pathlib.Path(tempfile.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = pathlib.Path(tmp.name)
         write_jsonl(d / "decisions.jsonl", decisions)
         write_jsonl(d / "observations.jsonl", observations)
         (d / "server-log.json").write_text(json.dumps([{"path": "/api/notes"}]))
