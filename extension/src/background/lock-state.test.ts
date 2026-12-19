@@ -34,6 +34,15 @@ describe('the PIN the lock checks against', () => {
     expect(await lock.lockPin()).toEqual(PIN);
   });
 
+  // Storage only, with the copy loaded empty: a page writes a PIN straight to storage and the change event has not
+  // reached the worker, so the copy never saw it. The read has to come from storage, not from a copy that took the PIN
+  // in at startup.
+  it('reports a PIN written to storage after an empty startup read', async () => {
+    await lock.loadLockState();
+    store.settingsPin = PIN;
+    expect(await lock.lockPin()).toEqual(PIN);
+  });
+
   // The other way round: storage losing the PIN must not hand the lock back.
   it('keeps reporting a PIN the copy holds after storage loses it', async () => {
     store.settingsPin = PIN;
@@ -50,9 +59,9 @@ describe('the PIN the lock checks against', () => {
 describe('the wrong-PIN count and its wait', () => {
   // Each field is the larger of the two on its own: a count raised in storage with an older wait still counts.
   it('takes the larger count from storage and the later wait from the copy', async () => {
-    store.pinFailures = { count: 5, retryAt: 2_000 };
+    store.pinFailures = { count: 9, retryAt: 1_000 };
     await lock.loadLockState();
-    lock.noteLockValue('pinFailures', { count: 9, retryAt: 1_000 });
+    lock.noteLockValue('pinFailures', { count: 5, retryAt: 2_000 });
     expect(await lock.lockFailures()).toEqual({ count: 9, retryAt: 2_000 });
   });
 
@@ -111,11 +120,13 @@ describe('a storage read that fails', () => {
   });
 
   // A failed startup read is tried again, not cached: the worker that woke to a broken storage read is not blind after.
+  // The load itself has to resolve, not just the fallback read behind it.
   it('reads storage again after a failed startup read', async () => {
     failGet = true;
     expect(await lock.lockPin()).toBeUndefined();
     failGet = false;
     store.settingsPin = PIN;
+    await expect(lock.loadLockState()).resolves.toBeUndefined();
     expect(await lock.lockPin()).toEqual(PIN);
   });
 });
