@@ -10,6 +10,18 @@ Session and CSRF tokens (fb_dtsg, lsd, Google's at/SID/gsessionid, …), Google 
 UUIDs and Gmail ids, are flagged unless they are same-length placeholders.
 Each identifier is also looked for URL-encoded and base64-encoded (at all three byte alignments, standard and
 URL-safe alphabets), since sites carry account ids inside base64 payloads (Calendar's cid, Facebook's node ids).
+
+Files are read as text whatever the platform's default encoding is, and a byte-order mark decides the encoding:
+UTF-8, UTF-16 in either order, or UTF-32 in either order. A marked file is decoded with replacement characters where
+its bytes are malformed, so a truncated or malformed file is still scanned and every id that survives the damage is
+found; a cut that falls inside an id leaves the id broken, and nothing here can recover it.
+A file with no mark that is not UTF-8 fails the check, because a privacy check that could not read a file cannot call
+the tree clean. A file git would call binary (a NUL byte in the first 8000) has no text to check: it is skipped,
+counted, and announced in the output, which is what usually happens to UTF-16 or UTF-32 written without a mark; one
+whose bytes happen to be valid UTF-8 is read as the wrong text instead, and a mark is the only thing that prevents it.
+`.env`, which carries the identifier list itself, is held to a stricter standard than a repo file: one that cannot be
+read as text, or only decodes with replacement characters, fails the check, because a broken id would be searched for
+as the wrong string and the tree called clean without it.
 """
 from __future__ import annotations
 import base64, os, pathlib, re, subprocess, sys, urllib.parse
@@ -58,11 +70,25 @@ def token_hits(s: str, recorded: bool, vectors: bool) -> int:
 PROFILE_URN = re.compile(r"urn:li:(?:fsd_profile|fs_miniProfile|member):(?!ACoAAA0+TEST01)(?!ACoAAA0{7})(?!(?:" + "|".join(SYNTHETIC_URNS) + r")\b)[A-Za-z0-9_-]{8,}")
 
 
+class UnreadableConfig(Exception):
+    """`.env` names the identifiers and cannot be read as text, so there is no list to check against."""
+
+
 def private_ids() -> list[str]:
     raw = os.environ.get("ONLYREAD_PRIVATE_IDS", "")
     env = ROOT / ".env"
     if not raw and env.exists():
-        for line in env.read_text().split("\n"):
+        try:
+            text = read_text_file(env)
+        except (UnicodeDecodeError, OSError) as e:
+            raise UnreadableConfig(f"{env} ({e})") from e
+        if text is None:
+            raise UnreadableConfig(f"{env} (binary, or UTF-16 without a byte-order mark)")
+        if "\ufffd" in text:
+            # replacement characters are good enough for scanning a repo file, never for the list itself: a broken
+            # id would be searched for as the wrong string and the tree called clean without it
+            raise UnreadableConfig(f"{env} (not valid text: it only decodes with replacement characters)")
+        for line in text.split("\n"):
             if line.startswith("ONLYREAD_PRIVATE_IDS="):
                 raw = line.split("=", 1)[1]
     return [x.strip() for x in raw.split(",") if x.strip()]
@@ -81,6 +107,26 @@ def encoded_forms(i: str) -> list[str]:
     return sorted(out)
 
 
+def read_text_file(p: pathlib.Path) -> str | None:
+    """The file's text, or None for a binary file. The encoding comes from the byte-order mark when there is one and
+    is UTF-8 otherwise, never from the platform, so the default can not decide which files get looked at. A marked
+    file is decoded with replacement characters rather than skipped or failed, so a malformed one is still scanned;
+    only a file with no mark is judged binary by its bytes."""
+    raw = p.read_bytes()
+    # Four bytes before two: a UTF-32LE mark starts with the UTF-16LE one, and read as UTF-16 it is text with a NUL
+    # between every character, which no pattern here would match. Replacement characters keep a truncated or
+    # malformed marked file scannable, so a private id inside it is still found.
+    if raw[:4] in (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff"):
+        return raw.decode("utf-32", errors="replace")
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16", errors="replace")   # a mark says UTF-16: its text is text, however many NULs
+    if raw[:3] == b"\xef\xbb\xbf":
+        return raw.decode("utf-8-sig", errors="replace")
+    if b"\0" in raw[:8000]:   # git's own text/binary heuristic
+        return None
+    return raw.decode("utf-8")
+
+
 def publishable() -> list[pathlib.Path]:
     """Files git would commit: tracked, plus untracked ones not ignored. Ignored local data (recorded
     sessions, benchmark exports, downloaded datasets) is never published, so it is not checked."""
@@ -89,29 +135,50 @@ def publishable() -> list[pathlib.Path]:
 
 
 def main() -> int:
-    ids = private_ids()
+    try:
+        ids = private_ids()
+    except UnreadableConfig as e:
+        print(f"cannot read as text: {e}")
+        print("the identifier list is in .env, so the check cannot run without it")
+        return 1
     ids += sorted({i.split("@", 1)[1] for i in ids if "@" in i} - PUBLIC_MAIL)
     pat = re.compile("|".join(re.escape(i) for i in ids), re.I) if ids else None
     enc = sorted({f for i in ids for f in encoded_forms(i)})
     enc_pat = re.compile("|".join(re.escape(f) for f in enc)) if enc else None   # base64 is case-sensitive
-    bad = []
+    bad, unreadable, binary = [], [], 0
     for p in publishable():
-        if not p.is_file() or p.name in SKIP_FILES or SKIP_DIRS & set(p.relative_to(ROOT).parts):
+        rel = p.relative_to(ROOT)
+        if not p.is_file() or p.name in SKIP_FILES or SKIP_DIRS & set(rel.parts):
             continue
         try:
-            s = p.read_text()
-        except (UnicodeDecodeError, OSError):
+            s = read_text_file(p)
+        except (UnicodeDecodeError, OSError) as e:
+            unreadable.append(f"{rel} ({e})")   # a file the check cannot read must fail it, never pass it
             continue
-        rel = p.relative_to(ROOT)
+        if s is None:
+            binary += 1
+            continue
         hits = token_hits(s, rel.parts[0] == "apps", rel.name.endswith(".vectors.json")) + len(KEY.findall(s)) + len(PROFILE_URN.findall(s)) + len(WHATSAPP_ID.findall(s)) + (len(pat.findall(s)) if pat else 0) + (len(enc_pat.findall(s)) if enc_pat else 0)
         if hits:
             bad.append((hits, str(p.relative_to(ROOT))))
     for n, f in sorted(bad, reverse=True):
         print(f"{n:5d} {f}")
+    for f in unreadable:
+        print(f"cannot read as text: {f}")
+    if binary:
+        print(f"note: {binary} binary file(s) not scanned (no text to check)")
     if not ids:
         print("note: ONLYREAD_PRIVATE_IDS is not set; only API keys were checked")
-    print("clean" if not bad else f"{len(bad)} file(s) need scrubbing")
-    return 1 if bad else 0
+    if bad or unreadable:
+        counts = []
+        if bad:
+            counts.append(f"{len(bad)} file(s) need scrubbing")
+        if unreadable:
+            counts.append(f"{len(unreadable)} file(s) could not be read as text")
+        print(", ".join(counts))
+        return 1
+    print("clean")
+    return 0
 
 
 if __name__ == "__main__":

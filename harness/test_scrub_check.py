@@ -3,9 +3,15 @@
 All values are made up. Real-looking strings are assembled from pieces so this
 file itself does not trip the scrub check it tests.
 """
+import io
+import os
 import pathlib
+import subprocess
 import sys
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import scrub_check
@@ -121,6 +127,163 @@ class TokenHitsTests(unittest.TestCase):
     def test_plain_synthetic_value_stays_clean(self):
         text = "hello world, this is a made-up example with no identifiers"
         self.assertEqual(scrub_check.token_hits(text, True, True), 0)
+
+
+class ReadTextFileTests(unittest.TestCase):
+    """A file the check cannot decode must fail it. The encoding is explicit, so the platform's default can never
+    decide which files get looked at, and a file that is not valid UTF-8 is reported instead of passed over."""
+
+    def test_reads_utf8_under_a_non_utf8_platform_default(self):
+        # the same file, read by a Python whose default encoding is ASCII: still UTF-8, still read.
+        # The child compares against the file's own UTF-8 decoding, so no non-ASCII literal has to
+        # travel through the command line or an ASCII stdout.
+        with tempfile.TemporaryDirectory() as d:
+            notes = pathlib.Path(d, "notes.md")
+            notes.write_bytes("caf\u00e9\n".encode())
+            here = str(pathlib.Path(__file__).resolve().parent)
+            code = (f"import pathlib, sys; sys.path.insert(0, {here!r}); import scrub_check; "
+                    f"p = pathlib.Path({str(notes)!r}); "
+                    f"print(scrub_check.read_text_file(p) == p.read_bytes().decode('utf-8'))")
+            env = dict(os.environ, LC_ALL="C", LANG="C", PYTHONUTF8="0")
+            r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.strip(), "True")
+
+    def test_binary_file_has_no_text(self):
+        with tempfile.TemporaryDirectory() as d:
+            icon = pathlib.Path(d, "icon.png")
+            icon.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+            self.assertIsNone(scrub_check.read_text_file(icon))
+
+    def test_main_flags_a_private_id_inside_a_utf16_file(self):
+        # a UTF-16 file is full of NUL bytes, so it used to be counted as binary and passed over
+        with tempfile.TemporaryDirectory() as d:
+            capture = pathlib.Path(d, "capture.txt")
+            capture.write_bytes('{"id": "secretuser42"}'.encode("utf-16"))
+            with mock.patch.object(scrub_check, "ROOT", pathlib.Path(d)), \
+                    mock.patch.object(scrub_check, "publishable", return_value=[capture]), \
+                    mock.patch.object(scrub_check, "private_ids", return_value=["secretuser42"]), \
+                    redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(scrub_check.main(), 1)
+            self.assertIn("need scrubbing", out.getvalue())
+
+    def test_env_ids_read_under_a_non_utf8_platform_default(self):
+        # the .env is read with the same reader: a non-ASCII id in it must be found, not raise
+        with tempfile.TemporaryDirectory() as d:
+            env_text = "ONLYREAD_PRIVATE_IDS=caf" + chr(0xE9) + "42\n"
+            (pathlib.Path(d) / ".env").write_bytes(env_text.encode())
+            here = str(pathlib.Path(__file__).resolve().parent)
+            code = (f"import pathlib, sys; sys.path.insert(0, {here!r}); import scrub_check; "
+                    f"scrub_check.ROOT = pathlib.Path({d!r}); "
+                    f"print(scrub_check.private_ids() == ['caf' + chr(0xE9) + '42'])")
+            env = dict(os.environ, LC_ALL="C", LANG="C", PYTHONUTF8="0")
+            env.pop("ONLYREAD_PRIVATE_IDS", None)
+            r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.strip(), "True")
+
+    def test_main_flags_a_private_id_inside_a_utf32_file(self):
+        # a UTF-32LE mark starts with the UTF-16LE one: read as UTF-16 the text keeps a NUL between characters and
+        # nothing matches, so this has to be decoded as UTF-32
+        with tempfile.TemporaryDirectory() as d:
+            capture = pathlib.Path(d, "capture.txt")
+            capture.write_bytes('{"id": "secretuser42"}'.encode("utf-32"))
+            with mock.patch.object(scrub_check, "ROOT", pathlib.Path(d)), \
+                    mock.patch.object(scrub_check, "publishable", return_value=[capture]), \
+                    mock.patch.object(scrub_check, "private_ids", return_value=["secretuser42"]), \
+                    redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(scrub_check.main(), 1)
+            self.assertIn("need scrubbing", out.getvalue())
+
+    def test_main_flags_a_private_id_in_a_truncated_utf16_file(self):
+        # a byte-order mark declares the file text: it is decoded with replacement characters and still scanned, so
+        # the id inside a truncated file is caught instead of the file being skipped as binary
+        with tempfile.TemporaryDirectory() as d:
+            capture = pathlib.Path(d, "capture.txt")
+            capture.write_bytes('{"id": "secretuser42"}'.encode("utf-16") + b"\x00")   # odd length: not decodable
+            with mock.patch.object(scrub_check, "ROOT", pathlib.Path(d)), \
+                    mock.patch.object(scrub_check, "publishable", return_value=[capture]), \
+                    mock.patch.object(scrub_check, "private_ids", return_value=["secretuser42"]), \
+                    redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(scrub_check.main(), 1)
+            self.assertIn("capture.txt", out.getvalue())
+            self.assertIn("need scrubbing", out.getvalue())
+
+    def test_a_binary_that_starts_with_a_mark_is_not_a_false_red(self):
+        # a real binary whose first two bytes happen to be a mark decodes to junk and is scanned; with no id in it
+        # the tree is still clean, so the gate does not go red for a file that is not text
+        with tempfile.TemporaryDirectory() as d:
+            blob = pathlib.Path(d, "blob.bin")
+            blob.write_bytes(b"\xff\xfe" + bytes(range(256)))
+            with mock.patch.object(scrub_check, "ROOT", pathlib.Path(d)), \
+                    mock.patch.object(scrub_check, "publishable", return_value=[blob]), \
+                    mock.patch.object(scrub_check, "private_ids", return_value=[]), \
+                    redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(scrub_check.main(), 0)
+            self.assertIn("clean", out.getvalue())
+
+    def test_main_fails_when_env_cannot_be_read(self):
+        # .env carries the identifier list: one that exists and cannot be read leaves the list unknown, so the
+        # check must fail instead of reporting clean on the API keys alone
+        cases = {
+            "utf-16 without a mark": "ONLYREAD_PRIVATE_IDS=councilcase7\n".encode("utf-16-le"),
+            "latin-1": b"ONLYREAD_PRIVATE_IDS=caf\xe942\n",
+        }
+        for name, data in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as d:
+                (pathlib.Path(d) / ".env").write_bytes(data)
+                with mock.patch.object(scrub_check, "ROOT", pathlib.Path(d)), \
+                        mock.patch.object(scrub_check, "publishable", return_value=[]), \
+                        mock.patch.dict(os.environ, {"ONLYREAD_PRIVATE_IDS": ""}), \
+                        redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(scrub_check.main(), 1)
+                self.assertIn(".env", out.getvalue())
+
+    def test_main_fails_when_env_only_decodes_with_replacement(self):
+        # the list itself must be exact: a replacement character inside an id would be searched for as the wrong
+        # string, find nothing, and call the tree clean without the identifier ever being looked for
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / ".env").write_bytes(b"\xef\xbb\xbfONLYREAD_PRIVATE_IDS=caf\xe942\n")
+            with mock.patch.object(scrub_check, "ROOT", pathlib.Path(d)), \
+                    mock.patch.object(scrub_check, "publishable", return_value=[]), \
+                    mock.patch.dict(os.environ, {"ONLYREAD_PRIVATE_IDS": ""}), \
+                    redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(scrub_check.main(), 1)
+            printed = out.getvalue()
+            self.assertIn(".env", printed)
+            self.assertNotIn("clean", printed)
+
+    def test_main_without_an_env_is_clean(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(scrub_check, "ROOT", pathlib.Path(d)), \
+                    mock.patch.object(scrub_check, "publishable", return_value=[]), \
+                    mock.patch.dict(os.environ, {"ONLYREAD_PRIVATE_IDS": ""}), \
+                    redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(scrub_check.main(), 0)
+            self.assertIn("ONLYREAD_PRIVATE_IDS is not set", out.getvalue())
+
+    def test_main_fails_on_a_text_file_it_cannot_decode(self):
+        # b"\xff\xfe" is not UTF-8 and has no NUL byte: a text file this check cannot read
+        with tempfile.TemporaryDirectory() as d:
+            capture = pathlib.Path(d, "capture.txt")
+            capture.write_bytes(b"id: 12345 \xff\xfe\n")
+            with mock.patch.object(scrub_check, "ROOT", pathlib.Path(d)), \
+                    mock.patch.object(scrub_check, "publishable", return_value=[capture]), \
+                    mock.patch.object(scrub_check, "private_ids", return_value=[]), \
+                    redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(scrub_check.main(), 1)
+            self.assertIn("could not be read", out.getvalue())
+
+    def test_main_is_clean_when_every_file_reads(self):
+        with tempfile.TemporaryDirectory() as d:
+            notes = pathlib.Path(d, "notes.md")
+            notes.write_bytes("café\n".encode())
+            with mock.patch.object(scrub_check, "ROOT", pathlib.Path(d)), \
+                    mock.patch.object(scrub_check, "publishable", return_value=[notes]), \
+                    mock.patch.object(scrub_check, "private_ids", return_value=[]), \
+                    redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(scrub_check.main(), 0)
+            self.assertIn("clean", out.getvalue())
 
 
 if __name__ == "__main__":
