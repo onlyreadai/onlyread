@@ -22,7 +22,7 @@ def read_jsonl(path: pathlib.Path) -> list[dict]:
     if not path.exists():
         return []
     out = []
-    with path.open() as f:
+    with path.open(encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if line:
@@ -33,7 +33,7 @@ def read_jsonl(path: pathlib.Path) -> list[dict]:
 def write_jsonl(path: pathlib.Path, rows: Iterable[dict]) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     n = 0
-    with path.open("w") as f:
+    with path.open("w", encoding="utf-8") as f:
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
             n += 1
@@ -76,7 +76,7 @@ class Session:
         s.system = read_jsonl(d / SESSION_FILES["system"])
         s.netlog = read_jsonl(d / SESSION_FILES["netlog"])
         sl = d / SESSION_FILES["server_log"]
-        s.server_log = json.loads(sl.read_text()) if sl.exists() else []
+        s.server_log = json.loads(sl.read_text(encoding="utf-8")) if sl.exists() else []
         # The observer keeps a 2 KB raw preview; a JSON body cut there decodes as unparseable, which the live
         # extension (full body) never produced. Borrow the paired decision's full body for such observations,
         # pairing the way leak_check does: same method and URL, nearest ts within 3 s.
@@ -103,7 +103,7 @@ class Session:
     def target_domains(self) -> list[str]:
         cfg = self.dir / "session.json"
         if cfg.exists():
-            return json.loads(cfg.read_text()).get("targetDomains", [])
+            return json.loads(cfg.read_text(encoding="utf-8")).get("targetDomains", [])
         return sorted({host_of(d["url"]) for d in self.decisions if d.get("url", "").startswith("http")})
 
 
