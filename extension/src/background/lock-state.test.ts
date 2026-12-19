@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// The lock's own copy of the PIN and the wrong-PIN count, with storage replaced: `store` is what a read returns and
-// `failGet` makes the next read reject. Every read takes the stricter of the copy and storage, so an outside write the
-// copy has not seen can raise protection at once and never lower it. Made-up PINs and counts only.
+// The lock's own copy of the PIN and the wrong-PIN count, with storage replaced: `store` is what a read returns,
+// `failGet` makes the next read reject, and `gets` counts the reads so a test can say one never happened. Every read
+// takes the stricter of the copy and storage, so an outside write the copy has not seen can raise protection at once
+// and never lower it. Made-up PINs and counts only.
 let store: Record<string, unknown>;
 let failGet = false;
+let gets = 0;
 let writes = 0;
 let lock: typeof import('./lock-state');
 
@@ -13,9 +15,10 @@ const keysOf = (k: string | string[]) => (Array.isArray(k) ? k : [k]);
 
 beforeEach(async () => {
   vi.resetModules(); // a fresh worker: the copy starts empty and storage is read once more
-  store = {}; failGet = false; writes = 0;
+  store = {}; failGet = false; gets = 0; writes = 0;
   vi.stubGlobal('chrome', { storage: { local: {
     get: async (k: string | string[]) => {
+      gets++;
       if (failGet) throw new Error('IO error');
       return Object.fromEntries(keysOf(k).filter((x) => x in store).map((x) => [x, structuredClone(store[x])]));
     },
@@ -51,7 +54,21 @@ describe('the PIN the lock checks against', () => {
     expect(await lock.lockPin()).toEqual(PIN);
   });
 
+  // The copy is the stricter side, so the PIN it holds is the one checked: a different PIN written to storage since the
+  // startup read does not become the lock's PIN.
+  it("keeps the copy's PIN when storage holds a different one", async () => {
+    store.settingsPin = PIN;
+    await lock.loadLockState();
+    store.settingsPin = { ...PIN, hash: 'other-hash' };
+    expect(await lock.lockPin()).toEqual(PIN);
+  });
+
   it('reports no PIN when neither place holds one', async () => {
+    expect(await lock.lockPin()).toBeUndefined();
+  });
+
+  it('reads a PIN that is not a record as no PIN', async () => {
+    store.settingsPin = 42;
     expect(await lock.lockPin()).toBeUndefined();
   });
 });
@@ -72,17 +89,22 @@ describe('the wrong-PIN count and its wait', () => {
     expect(await lock.lockFailures()).toEqual({ count: 6, retryAt: 9_000 });
   });
 
+  // The copy is loaded empty, so this one can only come from the read the call makes itself.
   it('counts what storage holds when the copy has none', async () => {
+    await lock.loadLockState();
     store.pinFailures = { count: 4, retryAt: 0 };
     expect(await lock.lockFailures()).toEqual({ count: 4, retryAt: 0 });
   });
 
   // Raising the wait is not a lowering, so an outside retryAt of 1e15 is let stand; without the cap it would keep the
-  // person from ever entering their PIN.
-  it('caps a stored wait far in the future at the longest the background sets', async () => {
+  // person from ever entering their PIN. The far value is in the copy alone, so the cap has to reach whichever side won.
+  // The hour is written out rather than read from MAX_PIN_WAIT_MS: the longest wait messages.ts sets is the rule, and a
+  // test that took the constant from the code it tests would pass whatever the constant became.
+  it('caps a wait far in the future at the longest the background sets', async () => {
     const now = 1_000_000;
-    store.pinFailures = { count: 9, retryAt: 1e15 };
-    expect(await lock.lockFailures(now)).toEqual({ count: 9, retryAt: now + lock.MAX_PIN_WAIT_MS });
+    await lock.loadLockState();
+    lock.noteLockValue('pinFailures', { count: 9, retryAt: 1e15 });
+    expect(await lock.lockFailures(now)).toEqual({ count: 9, retryAt: now + 3_600_000 });
   });
 
   it('leaves a wait inside the cap as it is', async () => {
@@ -92,6 +114,8 @@ describe('the wrong-PIN count and its wait', () => {
   });
 
   it('reads a record that is missing or not a record as no failures', async () => {
+    await lock.loadLockState();
+    expect(await lock.lockFailures(1_000)).toEqual({ count: 0, retryAt: 0 });
     store.pinFailures = 42;
     expect(await lock.lockFailures(1_000)).toEqual({ count: 0, retryAt: 0 });
   });
@@ -99,18 +123,22 @@ describe('the wrong-PIN count and its wait', () => {
 
 // Storage failing must cost the lock nothing but the second opinion: the copy alone decides, and nothing throws.
 describe('a storage read that fails', () => {
-  it('falls back to the copy for the PIN instead of throwing', async () => {
+  // The copy answers first, so a failing read is never reached: the startup read and nothing after it.
+  it('answers from the copy without reaching a failing storage read', async () => {
     await lock.loadLockState();
     lock.noteLockValue('settingsPin', PIN);
     failGet = true;
     expect(await lock.lockPin()).toEqual(PIN);
+    expect(gets).toBe(1);
   });
 
+  // Here the read is reached every time, so the rejection is the one the fallback has to absorb.
   it('falls back to the copy for the count instead of throwing', async () => {
     await lock.loadLockState();
     lock.noteLockValue('pinFailures', { count: 3, retryAt: 4_000 });
     failGet = true;
     expect(await lock.lockFailures(1_000)).toEqual({ count: 3, retryAt: 4_000 });
+    expect(gets).toBe(2);
   });
 
   it('reports nothing rather than throwing when there is no copy either', async () => {
@@ -147,6 +175,14 @@ describe('the copy the background keeps', () => {
     lock.noteLockValue('settingsPin', PIN);
     lock.noteLockValue('settingsPin', undefined);
     expect(await lock.lockPin()).toBeUndefined();
+  });
+
+  it('clears the failures when the background removes them', async () => {
+    const now = 1_000_000;
+    await lock.loadLockState();
+    lock.noteLockValue('pinFailures', { count: 5, retryAt: now + 60_000 });
+    lock.noteLockValue('pinFailures', undefined);
+    expect(await lock.lockFailures(now)).toEqual({ count: 0, retryAt: 0 });
   });
 
   it('reads a value that is not a record as no PIN and no failures', async () => {
