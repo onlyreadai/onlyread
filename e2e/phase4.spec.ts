@@ -224,6 +224,38 @@ test('Escape in the Sites search box clears the query and brings back the rows a
   await options.close();
 });
 
+test('pressing / on Settings focuses the Sites search without inserting a slash, and typing / inside an input keeps the slash', async () => {
+  const options = await optionsPage();
+  await options.evaluate(() => chrome.runtime.sendMessage({ type: 'site:set', id: 'gmail', enabled: true }));
+  const search = options.locator('#site-search');
+  const gmail = options.locator('#sites .site-row[data-id="gmail"]');
+  await expect(gmail).toBeVisible();
+
+  // Press `/` with the page focused: cursor lands in #site-search and the slash is kept out of the field.
+  await options.locator('h1').click();
+  await expect(search).not.toBeFocused();
+  await options.keyboard.press('/');
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('');
+
+  // Typing immediately filters rows; typing `/` inside the box is preserved rather than swallowed.
+  await options.keyboard.type('other');
+  await expect(search).toHaveValue('other');
+  await expect(gmail).toBeHidden();
+  await options.keyboard.press('/');
+  await expect(search).toHaveValue('other/');
+
+  // Inside another input, `/` stays in that input instead of stealing focus to #site-search.
+  const addInput = options.locator('#add-host');
+  await addInput.click();
+  await options.keyboard.press('/');
+  await expect(addInput).toBeFocused();
+  await expect(addInput).toHaveValue('/');
+  await expect(search).not.toBeFocused();
+
+  await options.close();
+});
+
 test('a list that drops a site waits while an agent works; the account is not changed from here', async () => {
   const options = await optionsPage();
   const fixture = options.locator('#account-sites .site-row[data-id="127.0.0.1"]');
