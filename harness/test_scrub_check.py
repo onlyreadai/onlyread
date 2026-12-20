@@ -141,11 +141,13 @@ class ReadTextFileTests(unittest.TestCase):
             notes = pathlib.Path(d, "notes.md")
             notes.write_bytes("caf\u00e9\n".encode())
             here = str(pathlib.Path(__file__).resolve().parent)
-            code = (f"import pathlib, sys; sys.path.insert(0, {here!r}); import scrub_check; "
-                    f"p = pathlib.Path({str(notes)!r}); "
-                    f"print(scrub_check.read_text_file(p) == p.read_bytes().decode('utf-8'))")
+            # the paths travel as arguments, not inside the command source: a checkout under a non-ASCII path would
+            # otherwise reach the child as bytes its forced ASCII locale cannot decode, and the import would fail
+            code = ("import pathlib, sys; sys.path.insert(0, sys.argv[1]); import scrub_check; "
+                    "p = pathlib.Path(sys.argv[2]); "
+                    "print(scrub_check.read_text_file(p) == p.read_bytes().decode('utf-8'))")
             env = dict(os.environ, LC_ALL="C", LANG="C", PYTHONUTF8="0")
-            r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
+            r = subprocess.run([sys.executable, "-c", code, here, str(notes)], capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout.strip(), "True")
 
@@ -173,12 +175,13 @@ class ReadTextFileTests(unittest.TestCase):
             env_text = "ONLYREAD_PRIVATE_IDS=caf" + chr(0xE9) + "42\n"
             (pathlib.Path(d) / ".env").write_bytes(env_text.encode())
             here = str(pathlib.Path(__file__).resolve().parent)
-            code = (f"import pathlib, sys; sys.path.insert(0, {here!r}); import scrub_check; "
-                    f"scrub_check.ROOT = pathlib.Path({d!r}); "
-                    f"print(scrub_check.private_ids() == ['caf' + chr(0xE9) + '42'])")
+            # same reason as above: the checkout and the temp directory go in as arguments
+            code = ("import pathlib, sys; sys.path.insert(0, sys.argv[1]); import scrub_check; "
+                    "scrub_check.ROOT = pathlib.Path(sys.argv[2]); "
+                    "print(scrub_check.private_ids() == ['caf' + chr(0xE9) + '42'])")
             env = dict(os.environ, LC_ALL="C", LANG="C", PYTHONUTF8="0")
             env.pop("ONLYREAD_PRIVATE_IDS", None)
-            r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
+            r = subprocess.run([sys.executable, "-c", code, here, d], capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout.strip(), "True")
 
