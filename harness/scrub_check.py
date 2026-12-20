@@ -88,10 +88,17 @@ def private_ids() -> list[str]:
             # replacement characters are good enough for scanning a repo file, never for the list itself: a broken
             # id would be searched for as the wrong string and the tree called clean without it
             raise UnreadableConfig(f"{env} (not valid text: it only decodes with replacement characters)")
-        for line in text.split("\n"):
+        # A .env saved on Windows ends its lines with CRLF and one saved on an old Mac with CR: a line break is a
+        # line break, so the assignment is read the same way whichever of the three wrote it.
+        for line in re.split(r"\r\n|\r|\n", text):
             if line.startswith("ONLYREAD_PRIVATE_IDS="):
                 raw = line.split("=", 1)[1]
-    return [x.strip() for x in raw.split(",") if x.strip()]
+    ids = [x.strip() for x in raw.split(",") if x.strip()]
+    # An id is one line. A value that still holds a line break came from the environment rather than from a .env
+    # line, and would be searched for as a fragment of the real id: refused, like a .env that cannot be read.
+    if any("\r" in i or "\n" in i for i in ids):
+        raise UnreadableConfig(f"ONLYREAD_PRIVATE_IDS ({raw!r}) holds a line break inside the list")
+    return ids
 
 
 def encoded_forms(i: str) -> list[str]:
@@ -138,8 +145,8 @@ def main() -> int:
     try:
         ids = private_ids()
     except UnreadableConfig as e:
-        print(f"cannot read as text: {e}")
-        print("the identifier list is in .env, so the check cannot run without it")
+        print(f"cannot read the identifier list: {e}")
+        print("the check cannot run without an exact list")
         return 1
     ids += sorted({i.split("@", 1)[1] for i in ids if "@" in i} - PUBLIC_MAIL)
     pat = re.compile("|".join(re.escape(i) for i in ids), re.I) if ids else None

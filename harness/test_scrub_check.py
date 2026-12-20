@@ -182,6 +182,33 @@ class ReadTextFileTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout.strip(), "True")
 
+    def test_env_ids_read_from_a_cr_only_file(self):
+        # a .env saved with CR line endings puts the assignment on the second line; splitting on LF alone read it as
+        # one line that starts with "#", so the list came back empty and the check printed clean with nothing to find
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / ".env").write_bytes(b"# local config\rONLYREAD_PRIVATE_IDS=secretuser42\r")
+            with mock.patch.object(scrub_check, "ROOT", pathlib.Path(d)), \
+                    mock.patch.dict(os.environ, {"ONLYREAD_PRIVATE_IDS": ""}):
+                self.assertEqual(scrub_check.private_ids(), ["secretuser42"])
+
+    def test_env_ids_read_from_a_crlf_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / ".env").write_bytes(b"# local config\r\nONLYREAD_PRIVATE_IDS=secretuser42\r\n")
+            with mock.patch.object(scrub_check, "ROOT", pathlib.Path(d)), \
+                    mock.patch.dict(os.environ, {"ONLYREAD_PRIVATE_IDS": ""}):
+                self.assertEqual(scrub_check.private_ids(), ["secretuser42"])
+
+    def test_env_var_holding_a_line_break_is_refused(self):
+        # "x\rmore=1\r" used to come back as the single id "x\rmore=1", a wrong string searched for in silence:
+        # an id is one line, so a list that spans lines fails the check instead of passing it
+        with mock.patch.dict(os.environ, {"ONLYREAD_PRIVATE_IDS": "x\rmore=1\r"}), \
+                mock.patch.object(scrub_check, "ROOT", pathlib.Path(tempfile.mkdtemp())), \
+                redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(scrub_check.main(), 1)
+        printed = out.getvalue()
+        self.assertIn("line break", printed)
+        self.assertNotIn("clean", printed)
+
     def test_main_flags_a_private_id_inside_a_utf32_file(self):
         # a UTF-32LE mark starts with the UTF-16LE one: read as UTF-16 the text keeps a NUL between characters and
         # nothing matches, so this has to be decoded as UTF-32
