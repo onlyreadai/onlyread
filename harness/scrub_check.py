@@ -97,7 +97,8 @@ def private_ids() -> list[str]:
     # An id is one line. A value that still holds a line break came from the environment rather than from a .env
     # line, and would be searched for as a fragment of the real id: refused, like a .env that cannot be read.
     if any("\r" in i or "\n" in i for i in ids):
-        raise UnreadableConfig(f"ONLYREAD_PRIVATE_IDS ({raw!r}) holds a line break inside the list")
+        # the message names the variable and the reason, never the values: this output lands in CI logs
+        raise UnreadableConfig("ONLYREAD_PRIVATE_IDS holds a line break inside the list")
     return ids
 
 
