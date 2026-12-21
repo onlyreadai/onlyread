@@ -2,15 +2,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Message, SiteView, Status } from '../shared/types';
+import type { ActivitySummary, Message, SiteView, Status } from '../shared/types';
 
 // The popup as it runs: its own markup (popup.html) in a simulated document, over a fake chrome whose background
-// answers `sites:list` and `status:get` from `answers` and every change with `answers.reply`, recording what was sent;
-// like content/actions.test.ts for the content script. The popup refreshes on its own every three seconds, which the
-// fake clock advances. Covers the popup's row rendering, the scope of "Guard this site", the account-only switch, and
-// a refusal from the Pro account with no lock held.
+// answers `sites:list`, `status:get` and `activity:get` from `answers` and every change with `answers.reply`, recording
+// what was sent; like content/actions.test.ts for the content script. The popup refreshes on its own every three
+// seconds, which the fake clock advances. Covers the popup's row rendering, the scope of "Guard this site", the
+// account-only switch, a refusal from the Pro account with no lock held, and the footer's daily refusal count.
 const sent: Message[] = [];
-const answers: { sites: SiteView[]; status: Status; reply: unknown } = { sites: [], status: status(), reply: [] };
+const activity = (refused = 0): ActivitySummary => ({ today: { refused, judged: 0, seen: 0 }, recent: [], more: false, total: 0, offset: 0 });
+const answers: { sites: SiteView[]; status: Status; activity: ActivitySummary | Error; reply: unknown } = {
+  sites: [], status: status(), activity: activity(0), reply: [],
+};
 
 function status(over: Partial<Status> = {}): Status {
   return {
@@ -36,6 +39,10 @@ beforeAll(async () => {
       sendMessage: async (msg: Message) => {
         if (msg.type === 'sites:list') return answers.sites;
         if (msg.type === 'status:get') return answers.status;
+        if (msg.type === 'activity:get') {
+          if (answers.activity instanceof Error) throw answers.activity;
+          return answers.activity;
+        }
         sent.push(msg);
         return answers.reply;
       },
@@ -68,6 +75,7 @@ beforeEach(async () => {
   sent.length = 0;
   answers.reply = [];
   answers.status = status();
+  answers.activity = activity(0);
 });
 
 describe('"Guard this site" on a page OnlyRead does not know', () => {
@@ -228,5 +236,39 @@ describe('a site\'s unguarded part', () => {
     answers.sites = [view()];
     await refreshed();
     expect(row().querySelector('.excl')).toBeNull();
+  });
+});
+
+describe('the footer\'s refusal count', () => {
+  it('shows today\'s refusal count on calm protecting footers, keeps it across redraws, and falls back cleanly on error', async () => {
+    answers.sites = [view()];
+    answers.status = status({ attachmentActive: true, attachedTabs: 1 });
+    answers.activity = activity(3);
+    await refreshed();
+    expect(document.getElementById('foot-left')!.textContent).toBe('Protecting, writes are refused · 3 refused today');
+    // Stays on redraw without flickering back to the old line.
+    await refreshed();
+    expect(document.getElementById('foot-left')!.textContent).toBe('Protecting, writes are refused · 3 refused today');
+    // Singular and zero.
+    answers.activity = activity(1);
+    await refreshed();
+    expect(document.getElementById('foot-left')!.textContent).toBe('Protecting, writes are refused · 1 refused today');
+    answers.activity = activity(0);
+    await refreshed();
+    expect(document.getElementById('foot-left')!.textContent).toBe('Protecting, writes are refused');
+    // No guarded site open.
+    answers.status = status({ attachmentActive: true, attachedTabs: 0 });
+    answers.activity = activity(2);
+    await refreshed();
+    expect(document.getElementById('foot-left')!.textContent).toBe('Protecting, no guarded site open · 2 refused today');
+    // Warning line stays unchanged.
+    answers.status = status({ attachmentActive: true, mode: 'monitor', attachedTabs: 1 });
+    await refreshed();
+    expect(document.getElementById('foot-left')!.textContent).toBe('Monitor mode: nothing is refused');
+    // Failed activity:get falls back to no count rather than an error.
+    answers.status = status({ attachmentActive: true, attachedTabs: 1 });
+    answers.activity = new Error('activity unavailable');
+    await refreshed();
+    expect(document.getElementById('foot-left')!.textContent).toBe('Protecting, writes are refused');
   });
 });

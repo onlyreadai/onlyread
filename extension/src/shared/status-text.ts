@@ -19,7 +19,7 @@ export function problemLine(st: StatusLike): string {
 }
 
 /** The popup's footer line, and whether it is a warning. A Pro problem outranks everything else. */
-export function popupFooter(st: StatusLike): { text: string; warn: boolean } {
+export function popupFooter(st: StatusLike, refusedToday = 0): { text: string; warn: boolean } {
   const issue = cloudProblem(st.cloud);
   if (issue) return { text: issue.text, warn: true };
   if (st.startupProblem) return { text: 'Startup did not finish. Reload the extension', warn: true };
@@ -30,8 +30,9 @@ export function popupFooter(st: StatusLike): { text: string; warn: boolean } {
   if (st.storageProblem) return { text: 'Storage problem. The activity log may be behind', warn: true };
   if (!st.attachmentActive) return { text: 'Standing by for an AI agent', warn: false };
   if (st.mode === 'monitor') return { text: 'Monitor mode: nothing is refused', warn: true };
-  if (st.attachedTabs === 0) return { text: 'Protecting, no guarded site open', warn: false };
-  return { text: 'Protecting, writes are refused', warn: false };
+  const suffix = refusedToday > 0 ? ` · ${refusedToday} refused today` : '';
+  if (st.attachedTabs === 0) return { text: `Protecting, no guarded site open${suffix}`, warn: false };
+  return { text: `Protecting, writes are refused${suffix}`, warn: false };
 }
 
 /** Under the switch of a site only the Pro account guards: switching it off there removes it from the account, for every

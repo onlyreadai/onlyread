@@ -1,4 +1,4 @@
-import type { Message, SiteView, Status } from '../shared/types';
+import type { ActivitySummary, Message, SiteView, Status } from '../shared/types';
 import { initTheme } from '../shared/theme';
 import { reloadOnDevBuild } from '../shared/dev-reload';
 import { setLockText } from '../shared/lock-text';
@@ -20,7 +20,7 @@ let refusedForPin = false;
  *  `refused` is cleared by render() whenever no agent works and no PIN holds. */
 let accountRefused = '';
 
-function render(sites: SiteView[], status: Status): void {
+function render(sites: SiteView[], status: Status, refusedToday = 0): void {
   const agentLock = status.lock?.agent === true;
   const mode = $('mode') as HTMLInputElement;
   // No AI judge: the popup is only the way to set one, as the settings page is (options.html #judge-gate). A fresh
@@ -32,7 +32,7 @@ function render(sites: SiteView[], status: Status): void {
   // While an agent works, protection can only go up: an on switch cannot be turned off.
   mode.disabled = (agentLock && status.enabled) || status.lock?.agentBrowser === true;
   if (!agentLock && (!status.lock?.pinSet || status.lock.pinUnlocked)) refused = '';
-  renderNotes(status, agentLock);
+  renderNotes(status, agentLock, refusedToday);
   const box = $('current');
   if (noJudge) { box.replaceChildren(judgeCard()); return; }
   const site = sites.find((s) => s.current);
@@ -41,14 +41,14 @@ function render(sites: SiteView[], status: Status): void {
 }
 
 /** The lock's box, the account's refusal and the footer. */
-function renderNotes(status: Status, agentLock: boolean): void {
+function renderNotes(status: Status, agentLock: boolean, refusedToday = 0): void {
   if (agentLock) renderLock(status.lock?.agentBrowser ? 'This browser belongs to an AI agent. Lowering protection is locked here. Release it from your OnlyRead Pro account page in your own browser.' : 'An AI agent is active in this browser. Lowering protection is locked until it finishes.', false);
   else renderLock(refused, refusedForPin);
   // A refusal of the change just made, else the last change the account refused after it was sent (cloud-sync.ts).
   const accountNote = accountRefused || status.accountRefused || '';
   $('note').hidden = !accountNote;
   $('note-text').textContent = accountNote;
-  const foot = popupFooter(status);
+  const foot = popupFooter(status, refusedToday);
   $('foot-left').textContent = foot.text;
   $('foot-left').className = foot.warn ? 'warn' : '';
   // A problem in the footer has the line to itself: reporting a refusal has nothing to do with it.
@@ -171,9 +171,13 @@ function unknownSiteRow(managed = false): HTMLElement {
 async function refresh(): Promise<void> {
   const active = await activeWebTab();
   host = active?.host ?? '';
-  const [sites, status] = await Promise.all([send<SiteView[]>({ type: 'sites:list', host }), send<Status>({ type: 'status:get' })]);
+  const [sites, status, activity] = await Promise.all([
+    send<SiteView[]>({ type: 'sites:list', host }),
+    send<Status>({ type: 'status:get' }),
+    send<ActivitySummary>({ type: 'activity:get', limit: 1 }).catch(() => undefined),
+  ]);
   if (active && !sites.some((s) => s.current)) identity = await identify(active.tab, host); else identity = undefined;
-  render(sites, status);
+  render(sites, status, activity?.today?.refused);
 }
 
 // Settings: the Pro account page in Pro mode, this browser's own page otherwise (background messages.ts openSettings).

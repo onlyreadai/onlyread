@@ -40,6 +40,17 @@ describe('popupFooter', () => {
     expect(popupFooter(st({ managedPending: pending, policyProblem: 'x' })).text).toBe(pending);
     expect(popupFooter(st({ managedPending: pending, enabled: false })).text).toBe('Protection is off');
   });
+  it('appends today\'s refusal count to the calm protecting lines only', () => {
+    expect(popupFooter(st(), 3)).toEqual({ text: 'Protecting, writes are refused · 3 refused today', warn: false });
+    expect(popupFooter(st({ attachedTabs: 0 }), 3)).toEqual({ text: 'Protecting, no guarded site open · 3 refused today', warn: false });
+    expect(popupFooter(st(), 1)).toEqual({ text: 'Protecting, writes are refused · 1 refused today', warn: false });
+    expect(popupFooter(st(), 0)).toEqual({ text: 'Protecting, writes are refused', warn: false });
+    expect(popupFooter(st({ attachedTabs: 0 }), 0)).toEqual({ text: 'Protecting, no guarded site open', warn: false });
+    expect(popupFooter(st({ enabled: false }), 5)).toEqual({ text: 'Protection is off', warn: true });
+    expect(popupFooter(st({ mode: 'monitor' }), 5)).toEqual({ text: 'Monitor mode: nothing is refused', warn: true });
+    expect(popupFooter(st({ storageProblem: 'x' }), 5)).toEqual({ text: 'Storage problem. The activity log may be behind', warn: true });
+    expect(popupFooter(st({ attachmentActive: false }), 5)).toEqual({ text: 'Standing by for an AI agent', warn: false });
+  });
 });
 
 describe('problemLine', () => {
