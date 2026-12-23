@@ -1,0 +1,9 @@
+# A browser extension has no service to load-test and no container image to check for end-of-life packages.
+excluded-categories: [Performance Testing, End Of Life]
+rules:
+  # harness/scrub_check.py, run by `npm run check`, is this repository's secret scanner.
+  - id: onlyread-scrub-check
+    name: scrub_check
+    applyOn: [Job.Run]
+    categories: [Secrets Detection]
+    regex: '\bscrub_check\.py\b'

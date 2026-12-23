@@ -47,3 +47,15 @@ jobs:
           name: e2e-traces
           path: test-results/
 
+  zanadir:
+    # Reads the workflows and reports which kinds of checks run and whether each can fail the build.
+    # Report only: add fail-on-weakened: true (or enforce: true) under with: to make it gate.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: MustacheCase/zanadir-action@2cc2be8f0565dd5101fe54652398ad4005eff8ec # v1.45
+        with:
+          dir: .
+          config: .zanadir.yaml
