@@ -36,7 +36,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "coverage": "vitest run --coverage",
-    "test:py": "python3 harness/lib/test_fingerprint.py && python3 harness/lib/test_common.py && python3 harness/lib/test_evaluate.py && python3 harness/test_bundle.py && python3 harness/test_scrub_check.py && python3 harness/test_query_schema.py && python3 harness/site/test_app_report.py",
+    "test:py": "python3 harness/lib/test_fingerprint.py && python3 harness/lib/test_common.py && python3 harness/lib/test_evaluate.py && python3 harness/test_bundle.py && python3 harness/test_scrub_check.py && python3 harness/test_query_schema.py && python3 harness/site/test_app_report.py && python3 harness/judge/test_judge_jev.py",
     "lint": "biome lint && python3 -m ruff check .",
     "check": "npm run typecheck && npm run lint && npm run coverage && npm run test:py && npm run build && npm run scrub && npm run check:sites",
     "check:sites": "python3 harness/site/build_site.py --check",
