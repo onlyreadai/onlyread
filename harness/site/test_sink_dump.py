@@ -96,16 +96,18 @@ class SinkDumpTests(unittest.TestCase):
             {"kind": "decision", "payload": {"id": "missing"}},
             {"kind": "observation", "instance": "prof-a", "payload": {"id": "obs-keep"}},
             {"kind": "observation", "payload": {"id": "obs-missing"}},
+            {"kind": "system", "instance": "prof-a", "payload": {"event": "keep"}},
+            {"kind": "system", "payload": {"event": "missing"}},
         ]
 
         out = self.run_dump(session, "--instance", "prof-a", sink_rows=rows)
 
         self.assertEqual(read_jsonl(session / "decisions.jsonl"), [{"id": "keep"}])
         self.assertEqual(read_jsonl(session / "observations.jsonl"), [{"id": "obs-keep"}])
-        self.assertEqual(read_jsonl(session / "system.jsonl"), [])
+        self.assertEqual(read_jsonl(session / "system.jsonl"), [{"event": "keep"}])
         self.assertIn("decisions: 1", out.splitlines())
         self.assertIn("observations: 1", out.splitlines())
-        self.assertIn("system: 0", out.splitlines())
+        self.assertIn("system: 1", out.splitlines())
 
     def test_server_log_failure_still_writes_files_and_session_json(self):
         session = self.tmp / "no-log"
