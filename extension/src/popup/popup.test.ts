@@ -70,6 +70,14 @@ const flip = (checked: boolean) => {
   input.dispatchEvent(new Event('change', { bubbles: true }));
 };
 const subs = () => [...row().querySelectorAll('.actions .sub')].map((e) => e.textContent);
+const modeInput = () => document.getElementById('mode') as HTMLInputElement;
+/** A reply held open: `resolve`/`reject` settle the send whenever the test lets it. */
+const deferred = () => {
+  let resolve!: (v: unknown) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<unknown>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+};
 
 beforeEach(async () => {
   sent.length = 0;
@@ -270,5 +278,154 @@ describe('the footer\'s refusal count', () => {
     answers.activity = new Error('activity unavailable');
     await refreshed();
     expect(document.getElementById('foot-left')!.textContent).toBe('Protecting, writes are refused');
+  });
+});
+
+describe('a change on its way', () => {
+  // A switch held where the person put it, disabled with the spinner, through the three-second refresh.
+  it('keeps the site switch where the person put it, disabled with the spinner, across the three-second refresh', async () => {
+    answers.sites = [view()];
+    await refreshed();
+    const reply = deferred();
+    answers.reply = reply.promise;
+    try {
+      flip(false);
+      await refreshed(); // the three-second tick redraws while the change is still on its way
+      const held = row().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      expect(held.checked).toBe(false);
+      expect(held.disabled).toBe(true);
+      expect(row().querySelector('.saving')).not.toBeNull();
+      reply.resolve([]);
+      await refreshed(); // the change settles: the hold clears and the popup re-renders
+      const settled = row().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      expect(settled.disabled).toBe(false);
+      expect(settled.checked).toBe(true); // the stored state, not the in-flight choice
+      expect(row().querySelector('.saving')).toBeNull();
+    } finally {
+      reply.resolve([]); // release the send if an assertion failed mid-flight
+      await refreshed();
+    }
+  });
+
+  // The same, for the guard-every-site switch.
+  it('keeps the guard-every-site switch where the person put it, across the three-second refresh', async () => {
+    answers.sites = [view({ enabled: false, local: false, account: false, guardAll: { on: true } })];
+    await refreshed();
+    const reply = deferred();
+    answers.reply = reply.promise;
+    try {
+      flip(false);
+      await refreshed();
+      const held = row().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      expect(held.checked).toBe(false);
+      expect(held.disabled).toBe(true);
+      expect(row().querySelector('.saving')).not.toBeNull();
+      reply.resolve([]);
+      await refreshed();
+      const settled = row().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      expect(settled.disabled).toBe(false);
+      expect(settled.checked).toBe(true); // guard-every-site is still on in the stored state
+      expect(row().querySelector('.saving')).toBeNull();
+    } finally {
+      reply.resolve([]);
+      await refreshed();
+    }
+  });
+
+  // The same, for the protection switch.
+  it('keeps the protection switch where the person put it, disabled with the spinner, across the three-second refresh', async () => {
+    await refreshed();
+    const reply = deferred();
+    answers.reply = reply.promise;
+    try {
+      const input = modeInput();
+      input.checked = false;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await refreshed();
+      const held = modeInput();
+      expect(held.checked).toBe(false);
+      expect(held.disabled).toBe(true);
+      expect(document.getElementById('enforce')!.querySelector('.saving')).not.toBeNull();
+      reply.resolve([]);
+      await refreshed();
+      const settled = modeInput();
+      expect(settled.disabled).toBe(false);
+      expect(settled.checked).toBe(true); // protection is on in the stored state
+      expect(document.getElementById('enforce')!.querySelector('.saving')).toBeNull();
+    } finally {
+      reply.resolve([]);
+      await refreshed();
+    }
+  });
+
+  // The same, for the Guard this site button.
+  it('holds the Guard this site button disabled with the spinner across the three-second refresh', async () => {
+    answers.sites = [];
+    await refreshed();
+    const reply = deferred();
+    answers.reply = reply.promise;
+    try {
+      click('#guard');
+      await refreshed();
+      const held = row().querySelector<HTMLButtonElement>('#guard')!;
+      expect(held.disabled).toBe(true);
+      expect(row().querySelector('.saving')).not.toBeNull();
+      reply.resolve([]);
+      await refreshed();
+      const settled = row().querySelector<HTMLButtonElement>('#guard')!;
+      expect(settled.disabled).toBe(false);
+      expect(row().querySelector('.saving')).toBeNull();
+    } finally {
+      reply.resolve([]);
+      await refreshed();
+    }
+  });
+
+  // The refusal still goes through while the spinner is up: it is cleared with the hold, not swallowed.
+  it('clears the spinner and shows the account refusal when a site change is refused', async () => {
+    answers.sites = [view({ local: false, account: true })];
+    await refreshed();
+    const reply = deferred();
+    answers.reply = reply.promise;
+    try {
+      flip(false);
+      await refreshed();
+      expect(row().querySelector<HTMLInputElement>('input[type="checkbox"]')!.disabled).toBe(true);
+      reply.resolve({ ok: false, error: 'Sign in to OnlyRead Pro to change your account\'s sites.' });
+      await refreshed();
+      // The row is account-only here, so the switch stays fixed — the refusal is what lands.
+      expect(row().querySelector<HTMLInputElement>('input[type="checkbox"]')!.disabled).toBe(true);
+      expect(row().querySelector('.saving')).toBeNull();
+      const note = document.getElementById('note')!;
+      expect(note.hidden).toBe(false);
+      expect(document.getElementById('note-text')!.textContent).toBe('Sign in to OnlyRead Pro to change your account\'s sites.');
+    } finally {
+      reply.resolve([]);
+      await refreshed();
+    }
+  });
+
+  // The settings lock refusal is also cleared with the hold.
+  it('clears the spinner and shows the lock sentence when a site change is refused by the lock', async () => {
+    answers.status = status({ lock: { agent: false, pinSet: true, pinUnlocked: false } });
+    answers.sites = [view()];
+    await refreshed();
+    const reply = deferred();
+    answers.reply = reply.promise;
+    try {
+      flip(false);
+      await refreshed();
+      expect(row().querySelector<HTMLInputElement>('input[type="checkbox"]')!.disabled).toBe(true);
+      reply.reject(new Error('locked:pin:Your settings are locked.'));
+      await refreshed();
+      const input = row().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      expect(input.disabled).toBe(false);
+      expect(row().querySelector('.saving')).toBeNull();
+      expect(document.getElementById('lock')!.hidden).toBe(false);
+      expect(document.getElementById('lock-text')!.textContent).toMatch(/^Your settings are locked\./);
+    } finally {
+      reply.resolve([]);
+      await refreshed();
+    }
   });
 });

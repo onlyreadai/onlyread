@@ -20,6 +20,29 @@ let refusedForPin = false;
  *  `refused` is cleared by render() whenever no agent works and no PIN holds. */
 let accountRefused = '';
 
+/** The popup's own change still on its way, per control origin (the protection switch, the site and
+ *  guard-every-site switch, the Guard this site button), with where the person put it while the change is in
+ *  flight. Not the background's `waiting` (the Pro account's list): a change made here is on its way to the
+ *  background even with an own key, and only this popup can hold it. */
+const pending = new Map<string, { checked?: boolean }>();
+
+/** The spinner in place of words for a change on its way (the same `.saving` mark as accountMark). */
+function savingMark(): HTMLSpanElement {
+  const mark = document.createElement('span');
+  mark.className = 'saving';
+  mark.setAttribute('role', 'status');
+  mark.setAttribute('aria-label', 'Saving');
+  mark.setAttribute('title', 'Saving');
+  return mark;
+}
+
+/** Beside the protection switch: the spinner while that change is on its way (the header is not rebuilt). */
+function drawProtectionMark(): void {
+  const enforce = $('enforce');
+  enforce.querySelector('.saving')?.remove();
+  if (pending.has('mode')) enforce.append(savingMark());
+}
+
 function render(sites: SiteView[], status: Status, refusedToday = 0): void {
   const agentLock = status.lock?.agent === true;
   const mode = $('mode') as HTMLInputElement;
@@ -28,9 +51,13 @@ function render(sites: SiteView[], status: Status, refusedToday = 0): void {
   const noJudge = Boolean(status.judgeMissing);
   document.body.classList.toggle('no-judge', noJudge);
   $('enforce').hidden = noJudge;
-  mode.checked = status.enabled;
+  // A protection change on its way keeps the switch where the person put it, disabled, with the spinner
+  // beside it; the three-second refresh must not move it back.
+  const modePending = pending.get('mode');
+  mode.checked = modePending?.checked ?? status.enabled;
   // While an agent works, protection can only go up: an on switch cannot be turned off.
-  mode.disabled = (agentLock && status.enabled) || status.lock?.agentBrowser === true;
+  mode.disabled = modePending ? true : (agentLock && status.enabled) || status.lock?.agentBrowser === true;
+  drawProtectionMark();
   if (!agentLock && (!status.lock?.pinSet || status.lock.pinUnlocked)) refused = '';
   renderNotes(status, agentLock, refusedToday);
   const box = $('current');
@@ -77,8 +104,11 @@ function renderLock(text: string, settingsLink: boolean): void {
 }
 
 /** Send a change; a refusal by the settings lock is shown, and so is a refusal from the Pro account (not signed in, a
- *  list at its cap), each in its own place; anything else is rethrown. */
-async function change(msg: Message): Promise<void> {
+ *  list at its cap), each in its own place; anything else is rethrown. The control the change came from is held
+ *  where the person put it (disabled, spinner beside it) until the change settles, whether it went through or
+ *  was refused. */
+async function change(msg: Message, origin: string, checked?: boolean): Promise<void> {
+  pending.set(origin, checked === undefined ? {} : { checked });
   try {
     const r = await send<unknown>(msg);
     const notChanged = r && typeof r === 'object' && !Array.isArray(r) && (r as { ok?: unknown }).ok === false;
@@ -88,7 +118,10 @@ async function change(msg: Message): Promise<void> {
     if (!locked) throw err;
     refused = locked.reason === 'pin' ? `${locked.text} The PIN is entered in` : locked.text;
     refusedForPin = locked.reason === 'pin';
-  } finally { await refresh(); }
+  } finally {
+    pending.delete(origin);
+    await refresh();
+  }
 }
 
 /** Pro mode (a Pro judge, signed in, the account's lists in force): the switch changes the account's lists. */
@@ -112,6 +145,26 @@ function guardAllNote(site: SiteView, pro: boolean): string {
   return GUARD_ALL_ACCOUNT_SWITCH;
 }
 
+/** What the row's switch shows: where the person put it while a change is on its way — the person's choice, disabled,
+ *  with the spinner beside it — or the stored state (the stored-enabled value, whether it is fixed here, and the
+ *  account's mark). */
+function switchState(site: SiteView, pro: boolean, status: Status): { all: SiteView['guardAll']; on: boolean; locked: boolean; note: string; held: boolean } {
+  const all = site.guardAll;
+  const sitePending = pending.get(`site:${site.id}`);
+  const on = sitePending?.checked ?? (all ? all.on : site.enabled);
+  const locked = sitePending
+    ? true
+    : (all ? all.fixed === true : site.account && !pro) || (on && status.lock?.agent) || status.lock?.agentBrowser === true;
+  const note = sitePending
+    ? ''
+    : all?.fixed
+      ? '<span class="sub scope-note"></span>'
+      : !all && site.account && site.enabled
+        ? accountMark(site, pro)
+        : '';
+  return { all, on, locked, note, held: sitePending !== undefined };
+}
+
 /** The current page belongs to a site OnlyRead knows (verified or added): its switch. In Pro mode it changes the
  *  account's lists (saved there, said under it); with an own key, a site the Pro account guards is changed only on the
  *  account page: its switch is fixed here, with a line saying where. */
@@ -119,18 +172,13 @@ function knownSiteRow(site: SiteView, status: Status): HTMLElement {
   const row = document.createElement('div');
   row.className = 'site';
   const pro = proMode(status);
-  // An agent's browser is managed from the account alone: no switch moves here.
-  // Every site guarded: the switch says whether the site is, and allows it or guards it again (site:guard-all).
-  const all = site.guardAll;
-  const on = all ? all.on : site.enabled;
-  const locked = (all ? all.fixed === true : site.account && !pro) || (on && status.lock?.agent) || status.lock?.agentBrowser === true;
-  const note = all?.fixed ? `<span class="sub scope-note"></span>`
-    : !all && site.account && site.enabled ? accountMark(site, pro) : '';
+  const { all, on, locked, note, held } = switchState(site, pro, status);
   row.innerHTML =
     '<div class="logo"></div>' +
     `<div class="meta"><div class="name"><span class="n"></span></div><div class="sub"></div>` +
     `<div class="actions"><label class="switch"><input type="checkbox" ${on ? 'checked' : ''} ${locked ? 'disabled' : ''}><span></span></label><span class="sub">${on ? 'On' : 'Off'}</span>${note}</div></div>`;
   row.querySelector('.logo')!.append(iconImg(site));
+  if (held) row.querySelector('.actions')!.append(savingMark());
   // A site name goes in as text, never markup.
   const why = row.querySelector('.scope-note');
   if (why && all?.fixed) why.textContent = guardAllNote(site, pro);
@@ -142,8 +190,11 @@ function knownSiteRow(site: SiteView, status: Status): HTMLElement {
   const excl = exclusionLine(site.outOfScope);
   if (excl) row.querySelector('.meta > .sub')!.after(Object.assign(document.createElement('div'), { className: 'excl', textContent: excl }));
   row.querySelector('input')!.addEventListener('change', (ev) => {
-    const checked = (ev.target as HTMLInputElement).checked;
-    void change(all ? { type: 'site:guard-all', id: site.id, on: checked, host } : { type: 'site:set', id: site.id, enabled: checked, host });
+    const input = ev.target as HTMLInputElement;
+    const checked = input.checked;
+    input.disabled = true; // hold the switch where the person put it while the change is on its way
+    row.querySelector('.actions')!.append(savingMark());
+    void change(all ? { type: 'site:guard-all', id: site.id, on: checked, host } : { type: 'site:set', id: site.id, enabled: checked, host }, `site:${site.id}`, checked);
   });
   return row;
 }
@@ -153,17 +204,22 @@ function knownSiteRow(site: SiteView, status: Status): HTMLElement {
 function unknownSiteRow(managed = false): HTMLElement {
   const row = document.createElement('div');
   row.className = 'site';
+  const addPending = pending.get(`add:${host}`);
   row.innerHTML =
     '<div class="logo"></div>' +
     `<div class="meta"><div class="name"><span class="n"></span></div><div class="sub"></div><div class="state off">Not guarded</div>` +
     (managed
       ? '<div class="actions"><span class="sub">Managed from your OnlyRead Pro account page</span></div></div>'
-      : '<div class="actions"><button id="guard" class="btn primary">Guard this site</button><span class="sub">writes refused by the AI judge</span></div></div>');
+      : `<div class="actions"><button id="guard" class="btn primary"${addPending ? ' disabled' : ''}>Guard this site</button><span class="sub">writes refused by the AI judge</span></div></div>`);
   row.querySelector('.logo')!.append(faviconImg(host, identity?.iconUrl));
   (row.querySelector('.n') as HTMLElement).textContent = identity?.name ?? host;
   (row.querySelector('.meta > .sub') as HTMLElement).textContent = host;
+  if (addPending) row.querySelector('.actions')!.append(savingMark());
   row.querySelector('#guard')?.addEventListener('click', async () => {
-    await change({ type: 'site:add', host, name: identity?.name, iconUrl: identity?.iconUrl });
+    const button = row.querySelector<HTMLButtonElement>('#guard')!;
+    button.disabled = true; // hold the button where the person put it while the change is on its way
+    row.querySelector('.actions')!.append(savingMark());
+    await change({ type: 'site:add', host, name: identity?.name, iconUrl: identity?.iconUrl }, `add:${host}`);
   });
   return row;
 }
@@ -184,7 +240,11 @@ async function refresh(): Promise<void> {
 const openSettings = (section: 'overview' | 'security') => { void send({ type: 'settings:open', section }).finally(() => window.close()); };
 $('options').addEventListener('click', () => openSettings('overview'));
 $('mode').addEventListener('change', (ev) => {
-  void change({ type: 'guard:set', enabled: (ev.target as HTMLInputElement).checked });
+  const input = ev.target as HTMLInputElement;
+  const checked = input.checked;
+  input.disabled = true; // hold the switch where the person put it while the change is on its way
+  void change({ type: 'guard:set', enabled: checked }, 'mode', checked);
+  drawProtectionMark();
 });
 $('lock-settings').addEventListener('click', () => openSettings('security'));
 /** The settings page, which with no AI judge is only the way to set one. */
