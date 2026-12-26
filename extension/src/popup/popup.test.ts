@@ -228,6 +228,30 @@ describe('a site OnlyRead knows', () => {
   });
 });
 
+describe('a site\'s domains under its name', () => {
+  const domains = () => row().querySelector('.meta > .sub') as HTMLElement;
+  it('names one or two domains in full, with no count and no title', async () => {
+    answers.sites = [view({ domains: ['app.example.com'] })];
+    await refreshed();
+    expect(domains().textContent).toBe('app.example.com');
+    expect(domains().title).toBe('');
+    answers.sites = [view({ domains: ['app.example.com', 'app.example.org'] })];
+    await refreshed();
+    expect(domains().textContent).toBe('app.example.com, app.example.org');
+    expect(domains().title).toBe('');
+    expect(domains().classList.contains('wrap')).toBe(false);
+  });
+
+  it('shortens a long list to the first two and a count, with every domain in the title, leaving subdomains out', async () => {
+    answers.sites = [view({ domains: ['app.example.com', 'api.app.example.com', 'b.example', 'c.example', 'upload.c.example', 'd.example', 'e.example'] })];
+    await refreshed();
+    expect(domains().textContent).toBe('app.example.com, b.example and 3 more');
+    expect(domains().title).toBe('app.example.com, b.example, c.example, d.example, e.example');
+    // The line wraps instead of ending in an ellipsis, so the count stays in view.
+    expect(domains().classList.contains('wrap')).toBe(true);
+  });
+});
+
 describe('a site\'s unguarded part', () => {
   it('names what the site leaves unguarded under its address, and nothing for a site with no such part', async () => {
     answers.sites = [view({ id: 'facebook', name: 'Facebook', domains: ['facebook.com'], outOfScope: ['Messenger (chats and sending messages): not guarded, so messages are delivered even in enforce'] })];
