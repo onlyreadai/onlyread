@@ -137,7 +137,7 @@ function knownSiteRow(site: SiteView, status: Status): HTMLElement {
   (row.querySelector('.n') as HTMLElement).textContent = site.name;
   // The site's own domains, not their subdomains (x.com, not api.x.com and upload.x.com beside it).
   const mains = site.domains.filter((d) => !site.domains.some((o) => o !== d && d.endsWith(`.${o}`)));
-  (row.querySelector('.sub') as HTMLElement).textContent = mains.join(', ');
+  showDomains(row.querySelector('.sub') as HTMLElement, mains);
   // A significant part of the site OnlyRead does not guard (the profile's outOfScope) stays in view, as on the settings page.
   const excl = exclusionLine(site.outOfScope);
   if (excl) row.querySelector('.meta > .sub')!.after(Object.assign(document.createElement('div'), { className: 'excl', textContent: excl }));
@@ -146,6 +146,12 @@ function knownSiteRow(site: SiteView, status: Status): HTMLElement {
     void change(all ? { type: 'site:guard-all', id: site.id, on: checked, host } : { type: 'site:set', id: site.id, enabled: checked, host });
   });
   return row;
+}
+
+/** Two domains at most by name, then a count of the rest (`a.example, b.example and 3 more`); hovering shows every one. */
+function showDomains(el: HTMLElement, domains: string[]): void {
+  el.textContent = domains.length > 2 ? `${domains.slice(0, 2).join(', ')} and ${domains.length - 2} more` : domains.join(', ');
+  if (domains.length > 2) el.title = domains.join(', ');
 }
 
 /** A page on a site OnlyRead does not know yet: offer to guard it (by the AI judge) in this browser. Putting a site on the
