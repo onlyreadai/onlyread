@@ -239,6 +239,7 @@ describe('a site\'s domains under its name', () => {
     await refreshed();
     expect(domains().textContent).toBe('app.example.com, app.example.org');
     expect(domains().title).toBe('');
+    expect(domains().classList.contains('wrap')).toBe(false);
   });
 
   it('shortens a long list to the first two and a count, with every domain in the title, leaving subdomains out', async () => {
@@ -246,6 +247,8 @@ describe('a site\'s domains under its name', () => {
     await refreshed();
     expect(domains().textContent).toBe('app.example.com, b.example and 3 more');
     expect(domains().title).toBe('app.example.com, b.example, c.example, d.example, e.example');
+    // The line wraps instead of ending in an ellipsis, so the count stays in view.
+    expect(domains().classList.contains('wrap')).toBe(true);
   });
 });
 

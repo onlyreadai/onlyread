@@ -73,6 +73,7 @@ a:hover { text-decoration: underline; text-underline-offset: 2px; }
 .meta { min-width: 0; flex: 1; }
 .name { font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub.wrap { white-space: normal; overflow-wrap: anywhere; }
 
 
 .switch { position: relative; width: 42px; height: 24px; flex: none; }

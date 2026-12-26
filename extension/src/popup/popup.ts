@@ -148,8 +148,10 @@ function knownSiteRow(site: SiteView, status: Status): HTMLElement {
   return row;
 }
 
-/** Two domains at most by name, then a count of the rest (`a.example, b.example and 3 more`); hovering shows every one. */
+/** Two domains at most by name, then a count of the rest (`a.example, b.example and 3 more`); hovering shows every one.
+ *  A shortened list wraps rather than being cut, so long names never hide the count. */
 function showDomains(el: HTMLElement, domains: string[]): void {
+  el.classList.toggle('wrap', domains.length > 2);
   el.textContent = domains.length > 2 ? `${domains.slice(0, 2).join(', ')} and ${domains.length - 2} more` : domains.join(', ');
   if (domains.length > 2) el.title = domains.join(', ');
 }
