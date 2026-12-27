@@ -189,9 +189,12 @@ function knownSiteRow(site: SiteView, status: Status): HTMLElement {
   // A significant part of the site OnlyRead does not guard (the profile's outOfScope) stays in view, as on the settings page.
   const excl = exclusionLine(site.outOfScope);
   if (excl) row.querySelector('.meta > .sub')!.after(Object.assign(document.createElement('div'), { className: 'excl', textContent: excl }));
-  row.querySelector('input')!.addEventListener('change', (ev) => {
-    const input = ev.target as HTMLInputElement;
+  const input = row.querySelector('input')!;
+  const nameSwitch = () => input.setAttribute('aria-label', input.checked ? `${site.name}: guarded` : `Guard ${site.name}`);
+  nameSwitch();
+  input.addEventListener('change', () => {
     const checked = input.checked;
+    nameSwitch();
     input.disabled = true; // hold the switch where the person put it while the change is on its way
     row.querySelector('.actions')!.append(savingMark());
     void change(all ? { type: 'site:guard-all', id: site.id, on: checked, host } : { type: 'site:set', id: site.id, enabled: checked, host }, `site:${site.id}`, checked);

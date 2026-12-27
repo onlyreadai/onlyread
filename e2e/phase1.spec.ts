@@ -239,6 +239,18 @@ test.describe('extension UI', () => {
     await popup.close();
   });
 
+  test('popup names the site checkbox for screen readers as protection changes', async () => {
+    await h.setPolicy({ customSites: [{ id: 'fixture', name: 'fixture', domains: ['localhost', '127.0.0.1'], enabled: false }] });
+    await h.page.bringToFront();
+    const popup = await h.ctx.newPage();
+    await popup.goto(`chrome-extension://${new URL(h.sw.url()).host}/popup.html`);
+    const off = popup.getByRole('checkbox', { name: 'Guard fixture', exact: true });
+    await expect(off).not.toBeChecked();
+    await off.press('Space');
+    await expect(popup.getByRole('checkbox', { name: 'fixture: guarded', exact: true })).toBeChecked();
+    await popup.close();
+  });
+
   test('options page shows the live protection state', async () => {
     const id = new URL(h.sw.url()).host;
     const options = await h.ctx.newPage();

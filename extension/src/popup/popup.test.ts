@@ -137,7 +137,9 @@ describe('a site OnlyRead knows', () => {
       await refreshed();
       expect(row().querySelector('.state')).toBeNull(); // no state line: the switch says it
       expect(subs()).toEqual(['On', 'Managed on your Pro account page']);
-      expect(row().querySelector<HTMLInputElement>('input[type="checkbox"]')!.disabled).toBe(true);
+      const toggle = row().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      expect(toggle.disabled).toBe(true);
+      expect(toggle.getAttribute('aria-label')).toBe('App: guarded');
     }
     answers.sites = [view({ local: true, account: false })];
     await refreshed();
@@ -158,12 +160,14 @@ describe('a site OnlyRead knows', () => {
     await refreshed();
     expect(subs()).toEqual(['On']);
     expect([input().checked, input().disabled]).toEqual([true, false]);
+    expect(input().getAttribute('aria-label')).toBe('App: guarded');
     flip(false);
     await refreshed();
     expect(sent.at(-1)).toEqual({ type: 'site:guard-all', id: 'app.example.com', on: false, host: 'app.example.com' });
     answers.sites = [view({ enabled: false, local: false, account: false, guardAll: { on: false } })];
     await refreshed();
     expect(subs()).toEqual(['Off']);
+    expect(input().getAttribute('aria-label')).toBe('Guard App');
     flip(true);
     await refreshed();
     expect(sent.at(-1)).toEqual({ type: 'site:guard-all', id: 'app.example.com', on: true, host: 'app.example.com' });
@@ -314,8 +318,10 @@ describe('a change on its way', () => {
     answers.reply = reply.promise;
     try {
       flip(false);
+      expect(row().querySelector('input')!.getAttribute('aria-label')).toBe('Guard App');
       await refreshed(); // the three-second tick redraws while the change is still on its way
       const held = row().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      expect(held.getAttribute('aria-label')).toBe('Guard App');
       expect(held.checked).toBe(false);
       expect(held.disabled).toBe(true);
       expect(row().querySelector('.saving')).not.toBeNull();
@@ -324,6 +330,7 @@ describe('a change on its way', () => {
       const settled = row().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
       expect(settled.disabled).toBe(false);
       expect(settled.checked).toBe(true); // the stored state, not the in-flight choice
+      expect(settled.getAttribute('aria-label')).toBe('App: guarded');
       expect(row().querySelector('.saving')).toBeNull();
     } finally {
       reply.resolve([]); // release the send if an assertion failed mid-flight
