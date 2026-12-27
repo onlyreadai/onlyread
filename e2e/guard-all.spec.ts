@@ -118,8 +118,9 @@ test('the Pro account can guard every site: a host this browser allows is no exc
   await h.mock({ status: 'active', managed: { enabled: true, sites: {}, customSites: [], guardAll: { on: true, excludeSites: ['example.org'] } } });
   const sync = () => h.sw.evaluate(async () => { await (globalThis as unknown as { __onlyread: { syncManaged: () => Promise<unknown> } }).__onlyread.syncManaged(); });
   const eff = async () => (await h.sw.evaluate(async () => ((await chrome.storage.local.get('policy')).policy as { effective: unknown }).effective)) as { guardAll: boolean; excludeDomains: string[] };
-  await sync();
-  await expect.poll(eff).toMatchObject({ guardAll: true, excludeDomains: ['example.org'] });
+  // The sync is re-run on each attempt: a poll that started before the mock changed can land after it with the older
+  // list, and on a loaded machine the sync queue can take longer than the five-second default poll.
+  await expect.poll(async () => { await sync(); return eff(); }, { timeout: 20_000 }).toMatchObject({ guardAll: true, excludeDomains: ['example.org'] });
 
   const other = await h.ctx.newPage();
   await other.goto(h.base.replace('localhost', '127.0.0.1'));
@@ -135,8 +136,8 @@ test('the Pro account can guard every site: a host this browser allows is no exc
   // The account allows it too: that lowers protection, so it waits while the agent (Playwright) works.
   await h.mock({ managed: { enabled: true, sites: {}, customSites: [], guardAll: { on: true, excludeSites: ['example.org', '127.0.0.1'] } } });
   await sync();
+  await expect.poll(async () => (await h.status()).managedPending, { timeout: 20_000 }).toMatch(/exclude 127\.0\.0\.1/);
   expect((await eff()).excludeDomains).toEqual([]);
-  expect((await h.status()).managedPending).toMatch(/exclude 127\.0\.0\.1/);
   expect(await post()).toMatch(/^error:/);
   await other.close();
 });
@@ -144,7 +145,7 @@ test('the Pro account can guard every site: a host this browser allows is no exc
 test('the account page can guard a site in this browser alone', async () => {
   // The account's guard-everything as in force, so that the only change is the added site (a raise, applied at once).
   await h.mock({ managed: { enabled: true, sites: {}, customSites: [], guardAll: { on: true, excludeSites: ['example.org'] }, browserSites: { sites: {}, customSites: [{ id: 'crm.example.com', name: 'CRM', domains: ['crm.example.com'], enabled: true }] } } });
-  await h.sw.evaluate(async () => { await (globalThis as unknown as { __onlyread: { syncManaged: () => Promise<unknown> } }).__onlyread.syncManaged(); });
+  const sync = () => h.sw.evaluate(async () => { await (globalThis as unknown as { __onlyread: { syncManaged: () => Promise<unknown> } }).__onlyread.syncManaged(); });
   const eff = async () => ((await h.sw.evaluate(async () => ((await chrome.storage.local.get('policy')).policy as { effective: unknown }).effective)) as { targetDomains: string[] });
-  await expect.poll(async () => (await eff()).targetDomains).toContain('crm.example.com');
+  await expect.poll(async () => { await sync(); return (await eff()).targetDomains; }, { timeout: 20_000 }).toContain('crm.example.com');
 });
