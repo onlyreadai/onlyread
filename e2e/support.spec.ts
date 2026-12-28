@@ -114,6 +114,73 @@ test('bulk selection updates the open preview and Enter sends only the selected 
   await o.close();
 });
 
+test('report email is remembered across pages and appears in the initial preview', async () => {
+  expect(await h.pageFetch('PUT', '/api/items/2', '{"name":"x"}')).toMatch(/^error:/);
+  const url = `chrome-extension://${new URL(h.sw.url()).host}/options.html#report`;
+  const o = await h.ctx.newPage();
+  await o.goto(url);
+  const dialog = o.locator('#report-dialog');
+  await expect(dialog).toBeVisible({ timeout: 15_000 });
+  await o.locator('#report-email').fill('  remembered@example.com  ');
+  await dialog.locator('#report-details summary').click();
+  await expect(o.locator('#report-preview')).toContainText('remembered@example.com');
+  await dialog.getByRole('button', { name: 'Send to Support', exact: true }).click();
+  await expect(o.locator('#report-done')).toBeVisible({ timeout: 15_000 });
+  expect(await o.evaluate(() => localStorage.getItem('onlyread.reportEmail'))).toBe('remembered@example.com');
+
+  const next = await h.ctx.newPage();
+  await next.goto(url);
+  const nextDialog = next.locator('#report-dialog');
+  await expect(nextDialog).toBeVisible({ timeout: 15_000 });
+  await expect(next.locator('#report-email')).toHaveValue('remembered@example.com');
+  await nextDialog.locator('#report-details summary').click();
+  await expect(next.locator('#report-preview')).toContainText('remembered@example.com');
+  await next.close();
+  await o.close();
+});
+
+test('sending without a reply email removes the remembered email', async () => {
+  expect(await h.pageFetch('PUT', '/api/items/2', '{"name":"x"}')).toMatch(/^error:/);
+  const url = `chrome-extension://${new URL(h.sw.url()).host}/options.html#report`;
+  const o = await h.ctx.newPage();
+  await o.goto(url.replace('#report', ''));
+  await o.evaluate(() => localStorage.setItem('onlyread.reportEmail', 'previous@example.com'));
+  await o.goto(url);
+  const dialog = o.locator('#report-dialog');
+  await expect(dialog).toBeVisible({ timeout: 15_000 });
+  await expect(o.locator('#report-email')).toHaveValue('previous@example.com');
+  await o.locator('#report-email').fill('');
+  await dialog.getByRole('button', { name: 'Send to Support', exact: true }).click();
+  await expect(o.locator('#report-done')).toBeVisible({ timeout: 15_000 });
+  expect(await o.evaluate(() => localStorage.getItem('onlyread.reportEmail'))).toBeNull();
+
+  const next = await h.ctx.newPage();
+  await next.goto(url);
+  const nextDialog = next.locator('#report-dialog');
+  await expect(nextDialog).toBeVisible({ timeout: 15_000 });
+  await expect(next.locator('#report-email')).toHaveValue('');
+  await nextDialog.locator('#report-details summary').click();
+  await expect(next.locator('#report-preview')).not.toContainText('previous@example.com');
+  await next.close();
+  await o.close();
+});
+
+test('an invalid report email does not replace the remembered email', async () => {
+  expect(await h.pageFetch('PUT', '/api/items/2', '{"name":"x"}')).toMatch(/^error:/);
+  const url = `chrome-extension://${new URL(h.sw.url()).host}/options.html#report`;
+  const o = await h.ctx.newPage();
+  await o.goto(url.replace('#report', ''));
+  await o.evaluate(() => localStorage.setItem('onlyread.reportEmail', 'safe@example.com'));
+  await o.goto(url);
+  const dialog = o.locator('#report-dialog');
+  await expect(dialog).toBeVisible({ timeout: 15_000 });
+  await o.locator('#report-email').fill('not-an-email');
+  await dialog.getByRole('button', { name: 'Send to Support', exact: true }).click();
+  await expect(dialog.locator('#report-result')).toContainText('That email address does not look right.');
+  expect(await o.evaluate(() => localStorage.getItem('onlyread.reportEmail'))).toBe('safe@example.com');
+  await o.close();
+});
+
 test('#report hides bulk selection with zero or one refusal', async () => {
   const o = await h.ctx.newPage();
   const url = `chrome-extension://${new URL(h.sw.url()).host}/options.html#report`;

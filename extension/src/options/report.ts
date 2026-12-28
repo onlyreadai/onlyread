@@ -11,6 +11,7 @@ import { relativeTime } from '../shared/refusals';
 export const MEGAPHONE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>';
 
 const dialog = () => $<HTMLDialogElement>('report-dialog');
+const REPORT_EMAIL_KEY = 'onlyread.reportEmail';
 let list: SupportList | undefined;
 /** The refusals ticked to send, by key. */
 const picked = new Set<string>();
@@ -109,7 +110,9 @@ export async function openReport(key?: string): Promise<void> {
   $<HTMLTextAreaElement>('report-note').value = '';
   count();
   const email = $<HTMLInputElement>('report-email');
-  if (!email.value && list?.email) email.value = list.email;
+  let savedEmail = '';
+  try { savedEmail = localStorage.getItem(REPORT_EMAIL_KEY)?.trim() ?? ''; } catch { /* storage unavailable */ }
+  email.value = savedEmail || list?.email || '';
   const what = $('report-what');
   const items = list?.items ?? [];
   $('report-selection').hidden = items.length <= 1;
@@ -130,11 +133,16 @@ async function sendReport(): Promise<void> {
   sending = true;
   btn.disabled = true;
   result('Sending…');
+  const email = $<HTMLInputElement>('report-email').value;
   const r = await send<{ ok: true; id: string } | { ok: false; error: string }>({
-    type: 'support:send', keys: chosen().map((i) => i.key), previewed: chosen().map((i) => ({ key: i.key, request: i.request })), note: $<HTMLTextAreaElement>('report-note').value, email: $<HTMLInputElement>('report-email').value,
+    type: 'support:send', keys: chosen().map((i) => i.key), previewed: chosen().map((i) => ({ key: i.key, request: i.request })), note: $<HTMLTextAreaElement>('report-note').value, email,
   }).catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
   sending = false;
-  if (r.ok) {
+  if (r.ok === true) {
+    try {
+      if (email.trim()) localStorage.setItem(REPORT_EMAIL_KEY, email.trim());
+      else localStorage.removeItem(REPORT_EMAIL_KEY);
+    } catch { /* storage unavailable */ }
     sent = true;
     result(`Sent, thank you. Your report number is ${r.id}. Mention it if you write to us.`, 'ok');
     btn.hidden = true;
