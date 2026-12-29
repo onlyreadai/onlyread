@@ -1,16 +1,16 @@
 import { celebrate } from '../shared/confetti';
-import type { ActivityItem, ActivitySummary, CloudStatus, Message, SettingsLock, SiteView, Status } from '../shared/types';
+import type { ActivitySummary, CloudStatus, Message, SettingsLock, SiteView, Status } from '../shared/types';
 import { agreeToJudge } from '../shared/consent-ui';
 import { accountActive, accountStatusText, cloudProblem, cloudUsage, proManaged, usagePercent } from '../shared/cloud-ui';
-import { $, faviconImg, iconImg, installIconFallbacks, lockedBy, send } from '../popup/ui';
+import { $, iconImg, installIconFallbacks, lockedBy, send } from '../popup/ui';
 import { extensionGone } from '../shared/messaging';
 import { applyTheme, initTheme, normalizeTheme, setTheme, type Theme } from '../shared/theme';
 import { anthropicLine, mountByokForm } from '../shared/byok-form';
 import { exclusionLine, type OverviewButton, overviewAction, overviewFacts, overviewHeading, setupLine, siteSummary } from '../shared/status-text';
-import { relativeTime } from '../shared/refusals';
 import { clearCount, installSidebar, reducedMotion, scrollToSection, setActivityCount, setCount } from './sections';
 import { takeSignInResult } from '../shared/sign-in-result';
-import { MEGAPHONE, mountReport, openReport } from './report';
+import { mountReport } from './report';
+import { mountActivity } from './activity';
 import { allowFrame, enterFramed, framedSection, framedTheme, strayFrame } from './framed';
 import { mountScene } from '../shared/demo-scene';
 import { reloadOnDevBuild } from '../shared/dev-reload';
@@ -378,97 +378,8 @@ function renderCounts(st: Status, sites: SiteView[], activity: ActivitySummary |
   $('t-seen').textContent = `of ${activity.today.seen.toLocaleString()} requests checked`;
 }
 
-// ---- Activity: the recent refusals, newest first. Reads are not listed.
-
-/** The activity list's pages: how many refusals a page shows, the
- *  person's choice kept in this browser, and where the page starts. */
-const ACTIVITY_SIZES = [5, 10, 25, 50];
-const SIZE_KEY = 'onlyread.activityPageSize';
-let activityLimit = (() => { try { const n = Number(localStorage.getItem(SIZE_KEY)); return ACTIVITY_SIZES.includes(n) ? n : 5; } catch { return 5; } })();
-let activityOffset = 0;
-/** Each site's icon, from the last Sites list, for activity entries that carry none. */
-let siteIcons = new Map<string, string>();
-/** A refusal's time: relative on screen, the exact date and time on hover. */
-function whenAgo(ts: number, now: number): HTMLElement {
-  const t = textEl('time', 'when-ago', relativeTime(ts, now));
-  t.setAttribute('datetime', new Date(ts).toISOString());
-  t.title = new Date(ts).toLocaleString();
-  return t;
-}
-function activityRow(a: ActivityItem, now: number): HTMLElement {
-  const row = textEl('div', a.socket ? 'row socket' : 'row', '');
-  row.title = a.code; // the internal codes, for whoever wants them
-  const logo = textEl('div', 'logo', '');
-  logo.append(a.siteId ? iconImg({ id: a.siteId, builtin: a.builtin, domains: [a.host], iconUrl: a.iconUrl ?? siteIcons.get(a.siteId) }) : faviconImg(a.host));
-  const meta = textEl('div', 'meta', '');
-  const name = textEl('div', 'name', a.what);
-  if (a.count && a.count > 1) name.append(' ', textEl('span', 'times', `×${a.count}`));
-  // A site's live connections kept closed: one quiet row, said for what it is, with nothing to report.
-  if (a.socket) {
-    meta.append(name, textEl('div', 'line', 'Not a write: OnlyRead can’t see inside them, so they stay closed'));
-    row.append(logo, meta, whenAgo(a.ts, now));
-    return row;
-  }
-  meta.append(name, textEl('div', 'line', `Refused on ${a.siteName}`));
-  // Refused by mistake: report it (options/report.ts).
-  const report = document.createElement('button');
-  report.type = 'button';
-  report.className = 'report-btn';
-  report.title = 'Report a mistake';
-  report.setAttribute('aria-label', `Report a mistake: ${a.what} on ${a.siteName}`);
-  report.innerHTML = MEGAPHONE;
-  report.addEventListener('click', () => void openReport(a.key));
-  row.append(logo, meta, whenAgo(a.ts, now), report);
-  return row;
-}
-
-/** No refusal yet: what one looks like, on a loop: an agent's cursor clicks Send, and OnlyRead refuses it (CSS; still,
- *  the refusal shown, with reduced motion). Fixed markup. */
-function activityEmpty(): HTMLElement {
-  const box = document.createElement('div');
-  box.className = 'activity-empty';
-  box.innerHTML =
-    '<div class="refuse-demo" aria-hidden="true">' +
-    '<span class="rd-send">Send<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>' +
-    '<span class="rd-lock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span></span>' +
-    '<span class="rd-chip">Refused</span>' +
-    '<span class="rd-cursor"><svg width="15" height="17" viewBox="0 0 18 20"><path d="M1 1v15l4.2-3.9 2.8 6.4 2.9-1.3-2.8-6.3H14z" fill="#fff" stroke="#1d1320" stroke-width="1.5" stroke-linejoin="round"/></svg></span></div>' +
-    '<div class="words"><b>Nothing refused yet</b><span>When OnlyRead stops a write, it shows up here.</span></div>';
-  return box;
-}
-
-let lastActivity = '';
-function renderActivity(a: ActivitySummary | undefined): void {
-  if (!a) return;
-  const sig = JSON.stringify([a.recent, a.more, a.total, a.offset, Math.floor(Date.now() / 30_000)]);
-  if (sig === lastActivity) return;
-  lastActivity = sig;
-  const now = Date.now();
-  $('activity-list').replaceChildren(...(a.recent.length ? a.recent.map((r) => activityRow(r, now)) : [activityEmpty()]));
-  renderPager(a);
-}
-
-/** "1–5 of 37", the per-page choice and Newest/Previous/Next; hidden while one page holds every refusal. */
-function renderPager(a: ActivitySummary): void {
-  // The page asked for was past the end (refusals aged out): stay on the last one the service gave.
-  if (a.offset < activityOffset) activityOffset = a.offset;
-  const total = a.total;
-  $('activity-foot').hidden = total <= ACTIVITY_SIZES[0]!;
-  $('activity-range').textContent = total ? `${a.offset + 1}–${a.offset + a.recent.length} of ${total}` : '';
-  $<HTMLSelectElement>('activity-size').value = String(activityLimit);
-  $<HTMLButtonElement>('activity-newest').disabled = a.offset === 0;
-  $<HTMLButtonElement>('activity-prev').disabled = a.offset === 0;
-  $<HTMLButtonElement>('activity-next').disabled = !a.more;
-}
-$('activity-newest').addEventListener('click', () => { activityOffset = 0; void refresh(true); });
-$('activity-prev').addEventListener('click', () => { activityOffset = Math.max(0, activityOffset - activityLimit); void refresh(true); });
-$('activity-next').addEventListener('click', () => { activityOffset += activityLimit; void refresh(true); });
-$('activity-size').addEventListener('change', (ev) => {
-  activityLimit = Number((ev.target as HTMLSelectElement).value) || 5;
-  activityOffset = 0;
-  try { localStorage.setItem(SIZE_KEY, String(activityLimit)); } catch { /* not kept */ }
-  void refresh(true);
-});
+// ---- Activity: the recent refusals, newest first (options/activity.ts).
+const activityView = mountActivity(() => void refresh(true));
 
 // ---- The page, refreshed every few seconds
 
@@ -477,19 +388,19 @@ let includingAll = false; // "Guard them all again" is at work: a refresh now wo
 async function refresh(force = false): Promise<void> {
   // The activity page this refresh asks for: its answer is drawn only if the person has not moved since (a refresh
   // every 3 s overlaps a click on Next, and its older answer put the page back).
-  const asked = { limit: activityLimit, offset: activityOffset };
+  const asked = activityView.query();
   const applyLock = byokForm.then((f) => f.beginLockRead()); // placed before the asks: a later read wins
   const [sites, status, activity] = await Promise.all([
     send<SiteView[]>({ type: 'sites:list' }),
     send<Status>({ type: 'status:get' }),
     send<ActivitySummary>({ type: 'activity:get', ...asked }).catch(() => undefined),
   ]);
-  const current = asked.limit === activityLimit && asked.offset === activityOffset;
+  const current = activityView.isCurrent(asked);
   lock = status.lock;
   void applyLock.then((apply) => apply(status.lock));
-  siteIcons = new Map(sites.filter((s) => s.iconUrl).map((s) => [s.id, s.iconUrl!]));
+  activityView.setSiteIcons(sites);
   renderCounts(status, sites, activity);
-  if (current) renderActivity(activity);
+  if (current) activityView.render(activity);
   // Re-render the rest only when the data changed, so an open menu is not rebuilt underneath the reader.
   const signature = JSON.stringify([status.judgeMissing, status.enabled, status.mode, status.attachWhen, status.attachmentActive, status.agentSession, status.judge, status.judgeProblem, status.judgeConsent, status.byokLabel, status.cloud, status.lock, status.storageProblem, status.startupProblem, status.verdictsProblem, status.policyProblem, status.managed, status.managedPending, status.accountRefused, status.agentSetup, status.guardAll, status.allowReadTracking, sites.map((s) => [s.id, s.enabled, s.name, s.iconUrl, s.local, s.account, s.scopes, s.waiting])]);
   if (includingAll || (!force && signature === lastSignature)) return;
