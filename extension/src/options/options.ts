@@ -387,6 +387,10 @@ const ACTIVITY_SIZES = [5, 10, 25, 50];
 const SIZE_KEY = 'onlyread.activityPageSize';
 let activityLimit = (() => { try { const n = Number(localStorage.getItem(SIZE_KEY)); return ACTIVITY_SIZES.includes(n) ? n : 5; } catch { return 5; } })();
 let activityOffset = 0;
+/** Incremented on every explicit page or page-size change so stale responses never overwrite or announce. */
+let activityPageSeq = 0;
+/** Sequence number awaiting a polite range announcement; 0 when no explicit change is pending. */
+let pendingRangeSeq = 0;
 /** Each site's icon, from the last Sites list, for activity entries that carry none. */
 let siteIcons = new Map<string, string>();
 /** A refusal's time: relative on screen, the exact date and time on hover. */
@@ -449,6 +453,30 @@ function renderActivity(a: ActivitySummary | undefined): void {
   renderPager(a);
 }
 
+function activityRangeText(a: ActivitySummary): string {
+  return a.total && a.recent.length ? `${a.offset + 1}–${a.offset + a.recent.length} of ${a.total}` : '';
+}
+
+function announceActivityRange(a: ActivitySummary): void {
+  const status = $('activity-range-status');
+  const next = a.total > ACTIVITY_SIZES[0]! ? activityRangeText(a) : '';
+  if (status.textContent !== next) status.textContent = next;
+}
+
+function applyActivityResponse(activity: ActivitySummary | undefined, seq: number): void {
+  if (!activity) return;
+  renderActivity(activity);
+  if (!pendingRangeSeq || seq !== pendingRangeSeq) return;
+  pendingRangeSeq = 0;
+  announceActivityRange(activity);
+}
+
+function requestActivityPage(): void {
+  activityPageSeq++;
+  pendingRangeSeq = activityPageSeq;
+  void refresh(true);
+}
+
 /** "1–5 of 37", the per-page choice and Newest/Previous/Next; hidden while one page holds every refusal. The Save
  *  button stays in the foot whenever there is a row to save. */
 function renderPager(a: ActivitySummary): void {
@@ -461,20 +489,22 @@ function renderPager(a: ActivitySummary): void {
   $('activity-per').hidden = !paging;
   $('activity-nav').hidden = !paging;
   $('activity-save').hidden = total === 0;
-  $('activity-range').textContent = total ? `${a.offset + 1}–${a.offset + a.recent.length} of ${total}` : '';
+  const range = $('activity-range');
+  const rangeText = activityRangeText(a);
+  if (range.textContent !== rangeText) range.textContent = rangeText;
   $<HTMLSelectElement>('activity-size').value = String(activityLimit);
   $<HTMLButtonElement>('activity-newest').disabled = a.offset === 0;
   $<HTMLButtonElement>('activity-prev').disabled = a.offset === 0;
   $<HTMLButtonElement>('activity-next').disabled = !a.more;
 }
-$('activity-newest').addEventListener('click', () => { activityOffset = 0; void refresh(true); });
-$('activity-prev').addEventListener('click', () => { activityOffset = Math.max(0, activityOffset - activityLimit); void refresh(true); });
-$('activity-next').addEventListener('click', () => { activityOffset += activityLimit; void refresh(true); });
+$('activity-newest').addEventListener('click', () => { activityOffset = 0; requestActivityPage(); });
+$('activity-prev').addEventListener('click', () => { activityOffset = Math.max(0, activityOffset - activityLimit); requestActivityPage(); });
+$('activity-next').addEventListener('click', () => { activityOffset += activityLimit; requestActivityPage(); });
 $('activity-size').addEventListener('change', (ev) => {
   activityLimit = Number((ev.target as HTMLSelectElement).value) || 5;
   activityOffset = 0;
   try { localStorage.setItem(SIZE_KEY, String(activityLimit)); } catch { /* not kept */ }
-  void refresh(true);
+  requestActivityPage();
 });
 
 /** The whole log as one JSON download: asks for all rows in one go (following pages only if the log is bigger than
@@ -542,18 +572,19 @@ async function refresh(force = false): Promise<void> {
   // The activity page this refresh asks for: its answer is drawn only if the person has not moved since (a refresh
   // every 3 s overlaps a click on Next, and its older answer put the page back).
   const asked = { limit: activityLimit, offset: activityOffset };
+  const askedSeq = activityPageSeq;
   const applyLock = byokForm.then((f) => f.beginLockRead()); // placed before the asks: a later read wins
   const [sites, status, activity] = await Promise.all([
     send<SiteView[]>({ type: 'sites:list' }),
     send<Status>({ type: 'status:get' }),
     send<ActivitySummary>({ type: 'activity:get', ...asked }).catch(() => undefined),
   ]);
-  const current = asked.limit === activityLimit && asked.offset === activityOffset;
+  const current = askedSeq === activityPageSeq && asked.limit === activityLimit && asked.offset === activityOffset;
   lock = status.lock;
   void applyLock.then((apply) => apply(status.lock));
   siteIcons = new Map(sites.filter((s) => s.iconUrl).map((s) => [s.id, s.iconUrl!]));
   renderCounts(status, sites, activity);
-  if (current) renderActivity(activity);
+  if (current) applyActivityResponse(activity, askedSeq);
   // Re-render the rest only when the data changed, so an open menu is not rebuilt underneath the reader.
   const signature = JSON.stringify([status.judgeMissing, status.enabled, status.mode, status.attachWhen, status.attachmentActive, status.agentSession, status.judge, status.judgeProblem, status.judgeConsent, status.byokLabel, status.cloud, status.lock, status.storageProblem, status.startupProblem, status.verdictsProblem, status.policyProblem, status.managed, status.managedPending, status.accountRefused, status.agentSetup, status.guardAll, status.allowReadTracking, sites.map((s) => [s.id, s.enabled, s.name, s.iconUrl, s.local, s.account, s.scopes, s.waiting])]);
   if (includingAll || (!force && signature === lastSignature)) return;

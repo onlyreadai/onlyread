@@ -57,9 +57,12 @@ test('Next and Previous hold while slow refreshes overlap them', async () => {
   });
   await o.goto(`chrome-extension://${new URL(h.sw.url()).host}/options.html#activity`);
   const range = o.locator('#activity-range');
+  const status = o.locator('#activity-range-status');
   await expect(range).toContainText(/^1–5 of \d+/, { timeout: 15_000 });
+  await expect(status).toBeEmpty();
   await o.locator('#activity-next').click();
   await expect(range).toContainText(/^6–10 of/, { timeout: 15_000 });
+  await expect(status).toHaveText((await range.textContent()) ?? '');
   await o.waitForTimeout(7000); // several overlapping refreshes, each answered late
   await expect(range).toContainText(/^6–10 of/);
   await o.locator('#activity-prev').click();
@@ -80,16 +83,20 @@ test('Next and Previous hold while slow refreshes overlap them', async () => {
   // Jumping back goes through the same refresh path: a late answer for the page just left must not bounce it back.
   await o.locator('#activity-newest').click();
   await expect(range).toContainText(/^1–10 of/, { timeout: 15_000 });
+  await expect(status).toHaveText((await range.textContent()) ?? '');
   await expect(o.locator('#activity-newest')).toBeDisabled();
   await expect(o.locator('#activity-size')).toHaveValue('10');
+  const newestAnnouncement = await status.evaluateHandle((el) => el.firstChild);
   // Freeze every other activity answer, then release the held older one. This next read is a separate task, after
   // the released answer's refresh has run, and no newer answer can render in between to correct a bounce away.
   await o.evaluate(() => (window as unknown as { activityGate: { freeze: () => void } }).activityGate.freeze());
   await o.evaluate(() => (window as unknown as { activityGate: { releaseOlder: () => void } }).activityGate.releaseOlder());
   expect(await range.textContent()).toMatch(/^1–10 of /);
+  expect(await status.evaluate((el, node) => el.firstChild === node, newestAnnouncement)).toBe(true);
   await o.evaluate(() => (window as unknown as { activityGate: { releaseFrozen: () => void } }).activityGate.releaseFrozen());
   await o.waitForTimeout(7000); // several overlapping refreshes, each answered late
   await expect(range).toContainText(/^1–10 of/);
+  expect(await status.evaluate((el, node) => el.firstChild === node, newestAnnouncement)).toBe(true);
   await expect(o.locator('#activity-size')).toHaveValue('10');
   await o.close();
 });
@@ -124,6 +131,114 @@ test('Newest works from the keyboard, keeps focus out of the rows, and the pager
     expect(box!.x, id).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width, id).toBeLessThanOrEqual(375);
   }
+  expect(await o.locator('#activity-foot').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await o.close();
+});
+
+test('announces the range politely after explicit keyboard and page-size changes, without repeating on routine refreshes', async () => {
+  const o = await h.ctx.newPage();
+  await o.addInitScript(() => {
+    try { localStorage.removeItem('onlyread.activityPageSize'); } catch { /* ignore */ }
+    const send = chrome.runtime.sendMessage.bind(chrome.runtime) as (m: unknown) => Promise<unknown>;
+    let calls = 0;
+    let extraTotal = 0;
+    (window as unknown as {
+      activitySpy: { calls: () => number; setExtraTotal: (n: number) => void };
+    }).activitySpy = {
+      calls: () => calls,
+      setExtraTotal: (n: number) => { extraTotal = n; },
+    };
+    (chrome.runtime as unknown as { sendMessage: (m: { type?: string }) => Promise<unknown> }).sendMessage = async (m) => {
+      const answer = await send(m);
+      if (m?.type === 'activity:get') {
+        calls++;
+        if (extraTotal && answer && typeof answer === 'object' && 'total' in answer) {
+          return { ...(answer as Record<string, unknown>), total: (answer as { total: number }).total + extraTotal };
+        }
+      }
+      return answer;
+    };
+  });
+  await o.goto(`chrome-extension://${new URL(h.sw.url()).host}/options.html#activity`);
+  const range = o.locator('#activity-range');
+  const status = o.locator('#activity-range-status');
+  const next = o.locator('#activity-next');
+  const prev = o.locator('#activity-prev');
+  const newest = o.locator('#activity-newest');
+  const size = o.locator('#activity-size');
+
+  await expect(range).toContainText(/^1–5 of \d+/, { timeout: 15_000 });
+  await expect(status).toHaveAttribute('role', 'status');
+  await expect(status).toHaveAttribute('aria-live', 'polite');
+  await expect(status).toHaveAttribute('aria-atomic', 'true');
+  // Initial load must not announce a page change nobody asked for.
+  await expect(status).toBeEmpty();
+
+  const waitNextPoll = async () => {
+    const before = await o.evaluate(() => (window as unknown as { activitySpy: { calls: () => number } }).activitySpy.calls());
+    await expect.poll(() => o.evaluate(() => (window as unknown as { activitySpy: { calls: () => number } }).activitySpy.calls()), { timeout: 10_000 }).toBeGreaterThan(before);
+  };
+
+  // Routine 3 s refresh before any explicit page change leaves the live region empty.
+  await waitNextPoll();
+  await expect(status).toBeEmpty();
+
+  // Keyboard paging forward: focus stays on Next, and the live region announces the exact final range.
+  await next.focus();
+  await expect(next).toBeFocused();
+  await o.keyboard.press('Enter');
+  await expect(range).toContainText(/^6–10 of \d+/, { timeout: 15_000 });
+  const page2Range = (await range.textContent()) ?? '';
+  await expect(status).toHaveText(page2Range);
+  await expect(next).toBeFocused();
+
+  // An unchanged routine 3 s refresh must not replace the live region's text node or move focus.
+  const page2Node = await status.evaluateHandle((el) => el.firstChild);
+  await waitNextPoll();
+  expect(await status.evaluate((el, node) => el.firstChild === node, page2Node)).toBe(true);
+  await expect(status).toHaveText(page2Range);
+  await expect(next).toBeFocused();
+
+  // Keyboard paging to the last page, then back with Previous (Previous stays enabled and keeps focus).
+  await o.keyboard.press('Enter');
+  await expect(range).toContainText(/^11–\d+ of \d+/, { timeout: 15_000 });
+  await expect(status).toHaveText((await range.textContent()) ?? '');
+  expect(await o.evaluate(() => document.activeElement?.closest('#activity-list') ?? null)).toBeNull();
+
+  await prev.focus();
+  await expect(prev).toBeFocused();
+  await o.keyboard.press('Enter');
+  await expect(range).toContainText(/^6–10 of \d+/, { timeout: 15_000 });
+  await expect(status).toHaveText((await range.textContent()) ?? '');
+  await expect(prev).toBeFocused();
+
+  // Keyboard jump to Newest announces the page-one range without moving focus into rows.
+  await newest.focus();
+  await expect(newest).toBeFocused();
+  await o.keyboard.press('Enter');
+  await expect(range).toContainText(/^1–5 of \d+/, { timeout: 15_000 });
+  await expect(status).toHaveText((await range.textContent()) ?? '');
+  expect(await o.evaluate(() => document.activeElement?.closest('#activity-list') ?? null)).toBeNull();
+
+  // Explicit page-size change from the keyboard keeps focus on the select and announces the new range.
+  await size.focus();
+  await expect(size).toBeFocused();
+  await o.keyboard.press('ArrowDown');
+  await expect(size).toHaveValue('10', { timeout: 15_000 });
+  await expect(range).toContainText(/^1–10 of \d+/, { timeout: 15_000 });
+  const size10Range = (await range.textContent()) ?? '';
+  await expect(status).toHaveText(size10Range);
+  await expect(size).toBeFocused();
+
+  // A routine refresh that changes the visual total in the background must update #activity-range
+  // without announcing a range the person did not ask for.
+  const size10Node = await status.evaluateHandle((el) => el.firstChild);
+  await o.evaluate(() => (window as unknown as { activitySpy: { setExtraTotal: (n: number) => void } }).activitySpy.setExtraTotal(1));
+  await waitNextPoll();
+  await expect(range).not.toHaveText(size10Range);
+  expect(await status.evaluate((el, node) => el.firstChild === node, size10Node)).toBe(true);
+  await expect(status).toHaveText(size10Range);
+  await expect(size).toBeFocused();
   await o.close();
 });
 
