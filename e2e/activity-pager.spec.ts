@@ -226,18 +226,42 @@ test('announces the range politely after explicit keyboard and page-size changes
   await o.keyboard.press('ArrowDown');
   await expect(size).toHaveValue('10', { timeout: 15_000 });
   await expect(range).toContainText(/^1–10 of \d+/, { timeout: 15_000 });
-  const size10Range = (await range.textContent()) ?? '';
-  await expect(status).toHaveText(size10Range);
+  await expect(status).toHaveText((await range.textContent()) ?? '');
+  await expect(size).toBeFocused();
+
+  // Two consecutive page-size changes producing identical range text (25 -> 50 with 13 rows): the second
+  // explicit change still clears and re-announces the range without moving focus.
+  await o.keyboard.press('ArrowDown');
+  await expect(size).toHaveValue('25', { timeout: 15_000 });
+  await expect(range).toContainText(/^1–(\d+) of \1$/, { timeout: 15_000 });
+  const allRowsRange = (await range.textContent()) ?? '';
+  await expect(status).toHaveText(allRowsRange);
+  await expect(size).toBeFocused();
+
+  const size25Node = await status.evaluateHandle((el) => el.firstChild);
+  await status.evaluate((el) => {
+    const log: string[] = [];
+    (window as unknown as { rangeLog: string[] }).rangeLog = log;
+    new MutationObserver(() => log.push(el.textContent ?? '')).observe(el, { childList: true, characterData: true, subtree: true });
+  });
+  await o.keyboard.press('ArrowDown');
+  await expect(size).toHaveValue('50', { timeout: 15_000 });
+  await expect(range).toHaveText(allRowsRange);
+  await expect.poll(
+    () => status.evaluate((el, prev) => el.textContent === prev.text && el.firstChild !== prev.node, { node: size25Node, text: allRowsRange }),
+    { timeout: 15_000 },
+  ).toBe(true);
+  expect(await o.evaluate(() => (window as unknown as { rangeLog: string[] }).rangeLog)).toEqual(['', allRowsRange]);
   await expect(size).toBeFocused();
 
   // A routine refresh that changes the visual total in the background must update #activity-range
   // without announcing a range the person did not ask for.
-  const size10Node = await status.evaluateHandle((el) => el.firstChild);
+  const size50Node = await status.evaluateHandle((el) => el.firstChild);
   await o.evaluate(() => (window as unknown as { activitySpy: { setExtraTotal: (n: number) => void } }).activitySpy.setExtraTotal(1));
   await waitNextPoll();
-  await expect(range).not.toHaveText(size10Range);
-  expect(await status.evaluate((el, node) => el.firstChild === node, size10Node)).toBe(true);
-  await expect(status).toHaveText(size10Range);
+  await expect(range).not.toHaveText(allRowsRange);
+  expect(await status.evaluate((el, node) => el.firstChild === node, size50Node)).toBe(true);
+  await expect(status).toHaveText(allRowsRange);
   await expect(size).toBeFocused();
   await o.close();
 });

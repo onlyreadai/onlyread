@@ -457,10 +457,23 @@ function activityRangeText(a: ActivitySummary): string {
   return a.total && a.recent.length ? `${a.offset + 1}–${a.offset + a.recent.length} of ${a.total}` : '';
 }
 
-function announceActivityRange(a: ActivitySummary): void {
+function announceActivityRange(a: ActivitySummary, seq: number): void {
   const status = $('activity-range-status');
   const next = a.total > ACTIVITY_SIZES[0]! ? activityRangeText(a) : '';
-  if (status.textContent !== next) status.textContent = next;
+  if (!next) {
+    if (status.textContent !== '') status.textContent = '';
+    return;
+  }
+  if (status.textContent !== next) {
+    status.textContent = next;
+    return;
+  }
+  // Same range text after a new explicit change (e.g. Per page 25 -> 50 with 13 rows): clear across a frame so the
+  // accessibility tree commits the empty state before restoring the text as a fresh live-region announcement.
+  status.textContent = '';
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (activityPageSeq === seq) status.textContent = next;
+  }));
 }
 
 function applyActivityResponse(activity: ActivitySummary | undefined, seq: number): void {
@@ -468,7 +481,7 @@ function applyActivityResponse(activity: ActivitySummary | undefined, seq: numbe
   renderActivity(activity);
   if (!pendingRangeSeq || seq !== pendingRangeSeq) return;
   pendingRangeSeq = 0;
-  announceActivityRange(activity);
+  announceActivityRange(activity, seq);
 }
 
 function requestActivityPage(): void {
