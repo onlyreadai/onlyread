@@ -476,28 +476,37 @@ function announceActivityRange(a: ActivitySummary, seq: number): void {
   }));
 }
 
-let seenRefusalIds: Set<string> | null = null;
+let seenRefusalGroups: Map<string, number> | null = null;
 let refusalAnnounceSeq = 0;
 let activityRefreshSeq = 0;
 let appliedRefreshSeq = 0;
 
-/** Stable identity for a refusal row that does not change when a grouped retry updates `key`. */
-function refusalIdentity(r: ActivityItem): string {
+/** Stable identity for a refusal group: keeps grouped retries (<= 10 s apart) silent while allowing a
+ *  separate refusal of the same operation on the same site (> 10 s later) to announce. */
+function refusalGroupKey(r: ActivityItem): string {
   return `${r.siteName}|${r.what}`;
 }
 
 function announceNewRefusal(a: ActivitySummary): void {
   const rows = a.recent.filter((r) => !r.socket);
   // First render after opening records the baseline and stays silent.
-  if (seenRefusalIds === null) {
-    seenRefusalIds = new Set(rows.map(refusalIdentity));
+  if (seenRefusalGroups === null) {
+    seenRefusalGroups = new Map();
+    for (const r of rows) {
+      const k = refusalGroupKey(r);
+      seenRefusalGroups.set(k, Math.max(seenRefusalGroups.get(k) ?? 0, r.ts));
+    }
     return;
   }
   let newestUnseen: ActivityItem | undefined;
   for (const r of rows) {
-    const id = refusalIdentity(r);
-    if (!seenRefusalIds.has(id) && !newestUnseen) newestUnseen = r;
-    seenRefusalIds.add(id);
+    const k = refusalGroupKey(r);
+    const prevTs = seenRefusalGroups.get(k);
+    // New if never seen before, or if it arrived > 10 s after the previous group for the same site/action.
+    if (prevTs === undefined || r.ts - prevTs > 10_000) {
+      if (!newestUnseen) newestUnseen = r;
+    }
+    seenRefusalGroups.set(k, Math.max(prevTs ?? 0, r.ts));
   }
   if (!newestUnseen) return;
 
@@ -521,9 +530,12 @@ function applyActivityResponse(activity: ActivitySummary | undefined, seq: numbe
   if (pendingRangeSeq && seq === pendingRangeSeq) {
     pendingRangeSeq = 0;
     // Record the new page's rows as seen without announcing on a page or page-size change.
-    if (seenRefusalIds === null) seenRefusalIds = new Set();
+    if (seenRefusalGroups === null) seenRefusalGroups = new Map();
     for (const r of activity.recent) {
-      if (!r.socket) seenRefusalIds.add(refusalIdentity(r));
+      if (!r.socket) {
+        const k = refusalGroupKey(r);
+        seenRefusalGroups.set(k, Math.max(seenRefusalGroups.get(k) ?? 0, r.ts));
+      }
     }
     announceActivityRange(activity, seq);
     return;
