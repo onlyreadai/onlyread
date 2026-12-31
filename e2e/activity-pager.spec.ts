@@ -276,3 +276,81 @@ test('each row shows its exact date and time on hover', async () => {
   expect(await when.getAttribute('title')).toBe(await o.evaluate((iso) => new Date(iso).toLocaleString(), iso as string));
   await o.close();
 });
+
+test('announces a new refusal once without moving focus, and stays silent on unchanged refreshes and page changes', async () => {
+  const o = await h.ctx.newPage();
+  await o.addInitScript(() => {
+    const spy = {
+      polls: 0,
+      extra: null as null | { key: string; what: string; siteName: string },
+      setRefusal(key: string, what: string, siteName: string) {
+        this.extra = { key, what, siteName };
+      },
+    };
+    (window as unknown as { refusalSpy: typeof spy }).refusalSpy = spy;
+    const real = chrome.runtime.sendMessage.bind(chrome.runtime) as (m: unknown) => Promise<unknown>;
+    (chrome.runtime as unknown as { sendMessage: (m: { type?: string }) => Promise<unknown> }).sendMessage = async (m) => {
+      const answer = await real(m);
+      if (m?.type === 'activity:get' && answer && typeof answer === 'object' && 'recent' in answer) {
+        spy.polls++;
+        const a = answer as { recent: Record<string, unknown>[]; total: number; offset: number };
+        if (spy.extra && a.offset === 0) {
+          const base = a.recent[0] ?? {};
+          return {
+            ...a,
+            recent: [
+              { ...base, key: spy.extra.key, what: spy.extra.what, siteName: spy.extra.siteName, socket: false },
+              ...a.recent,
+            ],
+            total: a.total + 1,
+          };
+        }
+      }
+      return answer;
+    };
+  });
+
+  await o.goto(`chrome-extension://${new URL(h.sw.url()).host}/options.html#activity`);
+  const refusalStatus = o.locator('#activity-refusal-status');
+  const rangeStatus = o.locator('#activity-range-status');
+  const next = o.locator('#activity-next');
+  const prev = o.locator('#activity-prev');
+
+  await expect(refusalStatus).toHaveAttribute('role', 'status');
+  await expect(refusalStatus).toHaveAttribute('aria-live', 'polite');
+  await expect(refusalStatus).not.toHaveCSS('display', 'none');
+  // First render stays silent.
+  await expect(o.locator('#activity-list .row').first()).toBeVisible({ timeout: 15_000 });
+  await expect(refusalStatus).toBeEmpty();
+
+  const waitNextPoll = async () => {
+    const before = await o.evaluate(() => (window as unknown as { refusalSpy: { polls: number } }).refusalSpy.polls);
+    await expect.poll(
+      () => o.evaluate(() => (window as unknown as { refusalSpy: { polls: number } }).refusalSpy.polls),
+      { timeout: 10_000 },
+    ).toBeGreaterThan(before);
+  };
+
+  // Focus a control and verify a newly arriving refusal announces once without moving focus.
+  await next.focus();
+  await expect(next).toBeFocused();
+  await o.evaluate(() => (window as unknown as { refusalSpy: { setRefusal: (k: string, w: string, s: string) => void } }).refusalSpy.setRefusal('refusal-new-1', 'Send message', 'Example Mail'));
+  await waitNextPoll();
+  await expect(refusalStatus).toHaveText('New refusal: Send message on Example Mail');
+  await expect(next).toBeFocused();
+
+  // An unchanged three-second refresh must not replace the text node or re-announce.
+  const nodeAfterNew = await refusalStatus.evaluateHandle((el) => el.firstChild);
+  await waitNextPoll();
+  expect(await refusalStatus.evaluate((el, node) => el.firstChild === node, nodeAfterNew)).toBe(true);
+  await expect(refusalStatus).toHaveText('New refusal: Send message on Example Mail');
+
+  // A page change announces the range and not a refusal.
+  await next.click();
+  await expect(rangeStatus).toContainText(/^6–/, { timeout: 15_000 });
+  expect(await refusalStatus.evaluate((el, node) => el.firstChild === node, nodeAfterNew)).toBe(true);
+  await expect(refusalStatus).toHaveText('New refusal: Send message on Example Mail');
+  await prev.click();
+  await expect(rangeStatus).toContainText(/^1–6 of \d+/, { timeout: 15_000 });
+  await o.close();
+});

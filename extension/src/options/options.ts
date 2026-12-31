@@ -443,6 +443,8 @@ function activityEmpty(): HTMLElement {
 }
 
 let lastActivity = '';
+let lastRefusalKey: string | null = null;
+let refusalAnnounceSeq = 0;
 function renderActivity(a: ActivitySummary | undefined): void {
   if (!a) return;
   const sig = JSON.stringify([a.recent, a.more, a.total, a.offset, Math.floor(Date.now() / 30_000)]);
@@ -476,13 +478,43 @@ function announceActivityRange(a: ActivitySummary, seq: number): void {
   }));
 }
 
+function announceNewRefusal(a: ActivitySummary): void {
+  const newest = a.recent.find((r) => !r.socket);
+  const key = newest?.key ?? '';
+  // First render after opening records the baseline and stays silent.
+  if (lastRefusalKey === null) {
+    lastRefusalKey = key;
+    return;
+  }
+  if (!newest || key === lastRefusalKey) return;
+  lastRefusalKey = key;
+  const status = $('activity-refusal-status');
+  const next = `New refusal: ${newest.what} on ${newest.siteName}`;
+  const seq = ++refusalAnnounceSeq;
+  if (status.textContent !== next) {
+    status.textContent = next;
+    return;
+  }
+  // Same wording for a new refusal key: clear across a frame so screen readers announce it again.
+  status.textContent = '';
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (refusalAnnounceSeq === seq) status.textContent = next;
+  }));
+}
+
 function applyActivityResponse(activity: ActivitySummary | undefined, seq: number): void {
   if (!activity) return;
   renderActivity(activity);
-  if (!pendingRangeSeq || seq !== pendingRangeSeq) return;
-  pendingRangeSeq = 0;
-  announceActivityRange(activity, seq);
-}
+  if (pendingRangeSeq && seq === pendingRangeSeq) {
+    pendingRangeSeq = 0;
+    // Record the new page's baseline without announcing a refusal on a page or page-size change.
+    lastRefusalKey = activity.recent.find((r) => !r.socket)?.key ?? '';
+    announceActivityRange(activity, seq);
+    return;
+  }
+  if (seq < activityPageSeq) return; // stale response
+  announceNewRefusal(activity);
+ }
 
 function requestActivityPage(): void {
   activityPageSeq++;
