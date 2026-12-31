@@ -136,7 +136,7 @@
   .pro-prompt .pro-join:hover { transform: translateY(-1px); filter: brightness(1.06); }
   @media (max-width: 560px) { .pro-prompt { flex-wrap: wrap; } .pro-prompt .pro-join { width: 100%; justify-content: center; } }
   .add-result { margin: 0; padding: 8px 20px 12px; font-size: 12.5px; color: var(--muted); background: var(--card-2); }
-  .add-result:empty { display: none; }
+  .add-result:empty { padding: 0; } /* not display: none, so screen readers hear the first text too */
   .add-result.ok { color: var(--accent-ink); }
   .add-result.err { color: var(--danger); }
   .add-result.warn { color: var(--warn); }
@@ -596,7 +596,7 @@
                 <input id="exclude-host" type="text" placeholder="Exclude a site, e.g. news.example.com" aria-label="Exclude a site" spellcheck="false" autocomplete="off" />
                 <button id="exclude-add" class="btn" type="button">Exclude</button>
               </div>
-              <p class="add-result" id="exclude-result"></p>
+              <p class="add-result" id="exclude-result" role="status" aria-live="polite"></p>
             </div>
           </div>
           <div class="card list sites">
@@ -614,7 +614,7 @@
                 <button id="managed-change" class="btn small primary" type="button">Open your account page</button>
               </div>
               <div id="account-sites"><div class="empty">Loading…</div></div>
-              <p class="add-result" id="account-result"></p>
+              <p class="add-result" id="account-result" role="status" aria-live="polite"></p>
             </div>
             <div class="group-head" id="browser-head">
               <div class="text"><b>Managed by this browser</b><span>Guarded in this browser only, whatever your account lists.</span></div>
@@ -625,7 +625,7 @@
               <select id="add-scope" aria-label="Where the site is guarded" hidden><option value="browser">This browser only</option><option value="account">Every browser</option></select>
               <button id="add" class="btn" type="button">Add site</button>
             </div>
-            <p class="add-result" id="add-result"></p>
+            <p class="add-result" id="add-result" role="status" aria-live="polite"></p>
             <!-- The built-in sites not in this browser's list yet, one click to add (options.ts renderSites), as on the
                  Pro account page. -->
             <div class="suggest" id="popular" hidden>

@@ -173,6 +173,52 @@ test('guarding every excluded host again says so when it fails partway, and is n
   await options.close();
   await h.setPolicy({ guardAll: false, excludeSites: [] });
 });
+
+test('a host the exclude box refuses is announced and marks the box, until it is edited or a host is taken', async () => {
+  // Already excluded, so excluding it again lowers nothing and is open while an agent works.
+  await h.setPolicy({ guardAll: true, excludeSites: ['one.example'] });
+  const options = await h.ctx.newPage();
+  await options.goto(`${optionsUrl()}#guarded-sites`);
+  const input = options.locator('#exclude-host');
+  const result = options.locator('#exclude-result');
+  await expect(options.locator('#exclude-list .row')).toHaveCount(1);
+  await expect(result).toHaveAttribute('role', 'status');
+  await expect(result).toHaveAttribute('aria-live', 'polite');
+  // Rendered while empty: a live region that appears together with its text may not be announced.
+  await expect(result).toBeEmpty();
+  await expect(result).not.toHaveCSS('display', 'none');
+  await expect(input).not.toHaveAttribute('aria-invalid', 'true');
+
+  await input.fill('a..b');
+  await input.press('Enter');
+  await expect(result).toHaveText('That is not a host name (like app.example.com).');
+  await expect(input).toHaveAttribute('aria-invalid', 'true');
+  await input.press('End');
+  await input.press('Backspace');
+  await expect(input).not.toHaveAttribute('aria-invalid', 'true');
+
+  await input.press('Enter');
+  await expect(input).toHaveAttribute('aria-invalid', 'true');
+  // Set without an input event, so only the answer can clear the mark.
+  await input.evaluate((el: HTMLInputElement) => { el.value = 'one.example'; });
+  await input.press('Enter');
+  await expect(result).toBeEmpty();
+  await expect(input).toHaveValue('');
+  await expect(input).not.toHaveAttribute('aria-invalid', 'true');
+
+  // Edited while the refusal is on its way: it is about the old text, so the new one is not marked.
+  await input.fill('c..d');
+  await input.evaluate((el: HTMLInputElement) => {
+    document.getElementById('exclude-add')!.click();
+    el.value = 'edited.example.com';
+    el.dispatchEvent(new Event('input'));
+  });
+  await expect(result).toHaveText('That is not a host name (like app.example.com).');
+  await expect(input).not.toHaveAttribute('aria-invalid', 'true');
+  await options.close();
+  await h.setPolicy({ guardAll: false, excludeSites: [] });
+});
+
 test('the Pro account can guard every site: a host this browser allows is no exception, and an allowance from the account waits while an agent works', async () => {
   await h.signInToMock(); // the mock service is on localhost, which is therefore exempt: the guarded page is 127.0.0.1
   await h.setPolicy({ guardAll: false, excludeSites: [] });

@@ -343,6 +343,74 @@ test('the add box says a host is already guarded when it was already in this bro
   await options.close();
 });
 
+test('a host the add box refuses is announced and marks the box, until it is edited or a host is added', async () => {
+  await h.mock({ managed: { enabled: true, sites: {}, customSites: [FIXTURE] } });
+  await h.syncManaged();
+  const options = await optionsPage();
+  const addInput = options.locator('#add-host');
+  const addButton = options.locator('#add');
+  const result = options.locator('#add-result');
+  await expect(options.locator('#account-section')).toBeVisible();
+  for (const line of [result, options.locator('#account-result')]) {
+    await expect(line).toHaveAttribute('role', 'status');
+    await expect(line).toHaveAttribute('aria-live', 'polite');
+    // Rendered while empty: a live region that appears together with its text may not be announced.
+    await expect(line).toBeEmpty();
+    await expect(line).not.toHaveCSS('display', 'none');
+  }
+  await expect(addInput).not.toHaveAttribute('aria-invalid', 'true');
+
+  await addInput.fill('a..b');
+  await addButton.click();
+  await expect(result).toHaveText('not a host: a..b');
+  await expect(addInput).toHaveAttribute('aria-invalid', 'true');
+  await addInput.press('End');
+  await addInput.press('Backspace');
+  await expect(addInput).not.toHaveAttribute('aria-invalid', 'true');
+
+  await addButton.click();
+  await expect(addInput).toHaveAttribute('aria-invalid', 'true');
+  // Set without an input event, so only the answer can clear the mark.
+  await addInput.evaluate((el: HTMLInputElement) => { el.value = 'accepted.example.com'; });
+  await addButton.click();
+  await expect(result).toHaveText('accepted.example.com added. It is guarded by the AI judge alone.');
+  await expect(addInput).not.toHaveAttribute('aria-invalid', 'true');
+
+  // Edited while the refusal is on its way: it is about the old text, so the new one is not marked.
+  await addInput.fill('c..d');
+  await addInput.evaluate((el: HTMLInputElement) => {
+    document.getElementById('add')!.click();
+    el.value = 'edited.example.com';
+    el.dispatchEvent(new Event('input'));
+  });
+  await expect(result).toHaveText('not a host: c..d');
+  await expect(addInput).not.toHaveAttribute('aria-invalid', 'true');
+  await options.close();
+});
+
+test('a change the Pro account refused is announced once, not again each time the page is redrawn', async () => {
+  const options = await optionsPage();
+  const result = options.locator('#account-result');
+  await options.evaluate(() => {
+    const real = chrome.runtime.sendMessage.bind(chrome.runtime) as (m: unknown) => Promise<unknown>;
+    chrome.runtime.sendMessage = (async (m: { type: string }) => {
+      const answer = await real(m);
+      return m.type === 'status:get' ? { ...(answer as object), accountRefused: 'Its list is full.' } : answer;
+    }) as typeof chrome.runtime.sendMessage;
+  });
+  const add = async (host: string) => {
+    await options.locator('#add-host').fill(host);
+    await options.locator('#add').click();
+    await expect(options.locator(`#sites .site-row[data-id="${host}"]`)).toHaveCount(1);
+  };
+  await add('first.example.com');
+  await expect(result).toHaveText('Its list is full.');
+  const original = await result.evaluateHandle((el) => el.firstChild);
+  await add('second.example.com');
+  expect(await result.evaluate((el, node) => el.firstChild === node, original)).toBe(true);
+  await options.close();
+});
+
 test('Activity Save downloads the whole log as a dated JSON file without changing the page', async () => {
   // Distinct operation names so each is its own row, enough for a second page.
   for (let i = 0; i < 6; i++) {
