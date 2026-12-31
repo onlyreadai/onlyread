@@ -533,6 +533,7 @@ function applyActivityResponse(activity: ActivitySummary | undefined, seq: numbe
     if (refreshSeq < appliedRefreshSeq) return; // stale overlapping refresh
     appliedRefreshSeq = refreshSeq;
   }
+  if (activityOffset !== 0) return;
   announceNewRefusal(activity);
 }
 

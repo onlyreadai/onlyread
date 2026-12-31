@@ -351,6 +351,13 @@ test('announces a new refusal once without moving focus, and stays silent on unc
   await expect(rangeStatus).toContainText(/^6–/, { timeout: 15_000 });
   expect(await refusalStatus.evaluate((el, node) => el.firstChild === node, nodeAfterNew)).toBe(true);
   await expect(refusalStatus).toHaveText('New refusal: Send message on Example Mail');
+
+  // A refusal arriving while on page 2 must not announce an older shifted row as new.
+  await o.evaluate(() => (window as unknown as { refusalSpy: { setRefusal: (k: string, w: string, s: string) => void } }).refusalSpy.setRefusal('refusal-new-2', 'Delete draft', 'Example Mail'));
+  await waitNextPoll();
+  expect(await refusalStatus.evaluate((el, node) => el.firstChild === node, nodeAfterNew)).toBe(true);
+  await expect(refusalStatus).toHaveText('New refusal: Send message on Example Mail');
+
   await prev.click();
   await expect(rangeStatus).toContainText(/^1–6 of \d+/, { timeout: 15_000 });
   await o.close();
