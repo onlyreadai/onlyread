@@ -9,10 +9,12 @@ export function scrollToSection(id: string): void {
 }
 
 /** The sidebar: the last section whose top has passed near the top of the window is marked; at the very bottom, the
- *  last one. A click scrolls to its section and puts its id in the address bar without jumping. */
-export function installSidebar(nav: HTMLElement): void {
+ *  last one. A click scrolls to its section and puts its id in the address bar without jumping. `onSection` hears the
+ *  marked section's id each time the mark moves to another section that is on the page (a hidden one is not). */
+export function installSidebar(nav: HTMLElement, onSection?: (id: string) => void): void {
   const links = [...nav.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')];
   const targets = links.map((a) => document.getElementById(a.getAttribute('href')!.slice(1)));
+  let marked = 0;
   const mark = () => {
     let cur = 0;
     targets.forEach((t, i) => { if (t && t.getBoundingClientRect().top <= 140) cur = i; });
@@ -21,6 +23,8 @@ export function installSidebar(nav: HTMLElement): void {
       a.classList.toggle('on', i === cur);
       if (i === cur) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
     });
+    const t = targets[cur];
+    if (cur !== marked && t && t.getClientRects().length) { marked = cur; onSection?.(t.id); }
   };
   addEventListener('scroll', mark, { passive: true });
   addEventListener('resize', mark, { passive: true });

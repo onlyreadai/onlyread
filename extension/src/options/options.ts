@@ -1194,13 +1194,22 @@ $('pin-remove').addEventListener('click', async () => {
 });
 
 // The entrance plays once, as the first answer arrives; a link to a section (the notice's "Sign in to Pro" opens
-// #ai-judge) scrolls there once the page has its height.
-installSidebar($('side'));
+// #ai-judge) scrolls there once the page has its height. Without one, the page returns to the section the person was
+// last on. Nothing is remembered before that, nor on the framed page, whose parent is not ours to scroll.
+const LAST_SECTION_KEY = 'settingsSection';
+let remembering = false;
+installSidebar($('side'), (id) => { if (remembering) void chrome.storage.local.set({ [LAST_SECTION_KEY]: id }); });
 $('legal-version').textContent = chrome.runtime.getManifest().version;
 void refresh().then(async () => {
   if (framed) { allowFrame((await send<Status>({ type: 'status:get' })).cloud?.serviceUrl ?? ''); return; }
   const at = location.hash.slice(1);
-  if (at && document.getElementById(at)) scrollToSection(at);
+  let to = at && document.getElementById(at) ? at : '';
+  if (!to && window.scrollY === 0) {
+    const last = (await chrome.storage.local.get(LAST_SECTION_KEY))[LAST_SECTION_KEY];
+    if (typeof last === 'string') to = last;
+  }
+  remembering = true;
+  if (to) scrollToSection(to);
   showSignInResult();
 });
 void send({ type: 'sites:discover' });

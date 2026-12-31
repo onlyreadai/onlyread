@@ -490,3 +490,24 @@ test('Activity Save downloads the whole log as a dated JSON file without changin
   await options.locator('#activity-foot').screenshot({ path: 'test-results/activity-save-375.png' });
   await options.close();
 });
+
+test('settings reopens on the section last looked at, and a section named in the address wins', async () => {
+  const stored = () => h.sw.evaluate(async () => (await chrome.storage.local.get('settingsSection')).settingsSection);
+  const link = (page: Awaited<ReturnType<typeof optionsPage>>, name: string) => page.locator(`#side a[href="#${name}"]`);
+  const first = await optionsPage('reduce');
+  await expect(first.locator('#status-heading')).toBeVisible();
+  await link(first, 'activity').click();
+  await expect.poll(stored).toBe('activity');
+  await first.close();
+
+  const again = await optionsPage('reduce');
+  await expect(link(again, 'activity')).toHaveAttribute('aria-current', 'true');
+  await expect.poll(() => again.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await again.close();
+
+  const linked = await h.ctx.newPage();
+  await linked.emulateMedia({ reducedMotion: 'reduce' });
+  await linked.goto(`chrome-extension://${new URL(h.sw.url()).host}/options.html#guarded-sites`);
+  await expect(link(linked, 'guarded-sites')).toHaveAttribute('aria-current', 'true');
+  await linked.close();
+});
