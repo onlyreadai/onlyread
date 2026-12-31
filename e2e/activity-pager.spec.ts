@@ -280,6 +280,7 @@ test('each row shows its exact date and time on hover', async () => {
 test('announces a new refusal once without moving focus, and stays silent on unchanged refreshes and page changes', async () => {
   const o = await h.ctx.newPage();
   await o.addInitScript(() => {
+    localStorage.removeItem('onlyread.activityPageSize');
     const spy = {
       polls: 0,
       extra: null as null | { key: string; what: string; siteName: string },

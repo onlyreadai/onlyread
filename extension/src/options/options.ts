@@ -443,8 +443,6 @@ function activityEmpty(): HTMLElement {
 }
 
 let lastActivity = '';
-let lastRefusalKey: string | null = null;
-let refusalAnnounceSeq = 0;
 function renderActivity(a: ActivitySummary | undefined): void {
   if (!a) return;
   const sig = JSON.stringify([a.recent, a.more, a.total, a.offset, Math.floor(Date.now() / 30_000)]);
@@ -478,43 +476,65 @@ function announceActivityRange(a: ActivitySummary, seq: number): void {
   }));
 }
 
+let seenRefusalIds: Set<string> | null = null;
+let refusalAnnounceSeq = 0;
+let activityRefreshSeq = 0;
+let appliedRefreshSeq = 0;
+
+/** Stable identity for a refusal row that does not change when a grouped retry updates `key`. */
+function refusalIdentity(r: ActivityItem): string {
+  return `${r.siteName}|${r.what}`;
+}
+
 function announceNewRefusal(a: ActivitySummary): void {
-  const newest = a.recent.find((r) => !r.socket);
-  const key = newest?.key ?? '';
+  const rows = a.recent.filter((r) => !r.socket);
   // First render after opening records the baseline and stays silent.
-  if (lastRefusalKey === null) {
-    lastRefusalKey = key;
+  if (seenRefusalIds === null) {
+    seenRefusalIds = new Set(rows.map(refusalIdentity));
     return;
   }
-  if (!newest || key === lastRefusalKey) return;
-  lastRefusalKey = key;
+  let newestUnseen: ActivityItem | undefined;
+  for (const r of rows) {
+    const id = refusalIdentity(r);
+    if (!seenRefusalIds.has(id) && !newestUnseen) newestUnseen = r;
+    seenRefusalIds.add(id);
+  }
+  if (!newestUnseen) return;
+
   const status = $('activity-refusal-status');
-  const next = `New refusal: ${newest.what} on ${newest.siteName}`;
+  const next = `New refusal: ${newestUnseen.what} on ${newestUnseen.siteName}`;
   const seq = ++refusalAnnounceSeq;
   if (status.textContent !== next) {
     status.textContent = next;
     return;
   }
-  // Same wording for a new refusal key: clear across a frame so screen readers announce it again.
+  // Same wording for a new refusal: clear across a frame so screen readers announce it again.
   status.textContent = '';
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (refusalAnnounceSeq === seq) status.textContent = next;
   }));
 }
 
-function applyActivityResponse(activity: ActivitySummary | undefined, seq: number): void {
+function applyActivityResponse(activity: ActivitySummary | undefined, seq: number, refreshSeq?: number): void {
   if (!activity) return;
   renderActivity(activity);
   if (pendingRangeSeq && seq === pendingRangeSeq) {
     pendingRangeSeq = 0;
-    // Record the new page's baseline without announcing a refusal on a page or page-size change.
-    lastRefusalKey = activity.recent.find((r) => !r.socket)?.key ?? '';
+    // Record the new page's rows as seen without announcing on a page or page-size change.
+    if (seenRefusalIds === null) seenRefusalIds = new Set();
+    for (const r of activity.recent) {
+      if (!r.socket) seenRefusalIds.add(refusalIdentity(r));
+    }
     announceActivityRange(activity, seq);
     return;
   }
-  if (seq < activityPageSeq) return; // stale response
+  if (seq < activityPageSeq) return; // stale page response
+  if (refreshSeq !== undefined) {
+    if (refreshSeq < appliedRefreshSeq) return; // stale overlapping refresh
+    appliedRefreshSeq = refreshSeq;
+  }
   announceNewRefusal(activity);
- }
+}
 
 function requestActivityPage(): void {
   activityPageSeq++;
@@ -616,8 +636,9 @@ let includingAll = false; // "Guard them all again" is at work: a refresh now wo
 async function refresh(force = false): Promise<void> {
   // The activity page this refresh asks for: its answer is drawn only if the person has not moved since (a refresh
   // every 3 s overlaps a click on Next, and its older answer put the page back).
-  const asked = { limit: activityLimit, offset: activityOffset };
+const asked = { limit: activityLimit, offset: activityOffset };
   const askedSeq = activityPageSeq;
+  const refreshSeq = ++activityRefreshSeq;
   const applyLock = byokForm.then((f) => f.beginLockRead()); // placed before the asks: a later read wins
   const [sites, status, activity] = await Promise.all([
     send<SiteView[]>({ type: 'sites:list' }),
@@ -629,7 +650,7 @@ async function refresh(force = false): Promise<void> {
   void applyLock.then((apply) => apply(status.lock));
   siteIcons = new Map(sites.filter((s) => s.iconUrl).map((s) => [s.id, s.iconUrl!]));
   renderCounts(status, sites, activity);
-  if (current) applyActivityResponse(activity, askedSeq);
+  if (current) applyActivityResponse(activity, askedSeq, refreshSeq);
   // Re-render the rest only when the data changed, so an open menu is not rebuilt underneath the reader.
   const signature = JSON.stringify([status.judgeMissing, status.enabled, status.mode, status.attachWhen, status.attachmentActive, status.agentSession, status.judge, status.judgeProblem, status.judgeConsent, status.byokLabel, status.cloud, status.lock, status.storageProblem, status.startupProblem, status.verdictsProblem, status.policyProblem, status.managed, status.managedPending, status.accountRefused, status.agentSetup, status.guardAll, status.allowReadTracking, sites.map((s) => [s.id, s.enabled, s.name, s.iconUrl, s.local, s.account, s.scopes, s.waiting])]);
   if (includingAll || (!force && signature === lastSignature)) return;
