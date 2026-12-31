@@ -476,12 +476,77 @@ function announceActivityRange(a: ActivitySummary, seq: number): void {
   }));
 }
 
-function applyActivityResponse(activity: ActivitySummary | undefined, seq: number): void {
+let seenRefusalGroups: Map<string, number> | null = null;
+let refusalAnnounceSeq = 0;
+let activityRefreshSeq = 0;
+let appliedRefreshSeq = 0;
+
+/** Stable identity for a refusal group: keeps grouped retries (<= 10 s apart) silent while allowing a
+ *  separate refusal of the same operation on the same site (> 10 s later) to announce. */
+function refusalGroupKey(r: ActivityItem): string {
+  return `${r.siteName}|${r.what}`;
+}
+
+function announceNewRefusal(a: ActivitySummary): void {
+  const rows = a.recent.filter((r) => !r.socket);
+  // First render after opening records the baseline and stays silent.
+  if (seenRefusalGroups === null) {
+    seenRefusalGroups = new Map();
+    for (const r of rows) {
+      const k = refusalGroupKey(r);
+      seenRefusalGroups.set(k, Math.max(seenRefusalGroups.get(k) ?? 0, r.ts));
+    }
+    return;
+  }
+  let newestUnseen: ActivityItem | undefined;
+  for (const r of rows) {
+    const k = refusalGroupKey(r);
+    const prevTs = seenRefusalGroups.get(k);
+    // New if never seen before, or if it arrived > 10 s after the previous group for the same site/action.
+    if (prevTs === undefined || r.ts - prevTs > 10_000) {
+      if (!newestUnseen) newestUnseen = r;
+    }
+    seenRefusalGroups.set(k, Math.max(prevTs ?? 0, r.ts));
+  }
+  if (!newestUnseen) return;
+
+  const status = $('activity-refusal-status');
+  const next = `New refusal: ${newestUnseen.what} on ${newestUnseen.siteName}`;
+  const seq = ++refusalAnnounceSeq;
+  if (status.textContent !== next) {
+    status.textContent = next;
+    return;
+  }
+  // Same wording for a new refusal: clear across a frame so screen readers announce it again.
+  status.textContent = '';
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (refusalAnnounceSeq === seq) status.textContent = next;
+  }));
+}
+
+function applyActivityResponse(activity: ActivitySummary | undefined, seq: number, refreshSeq?: number): void {
   if (!activity) return;
   renderActivity(activity);
-  if (!pendingRangeSeq || seq !== pendingRangeSeq) return;
-  pendingRangeSeq = 0;
-  announceActivityRange(activity, seq);
+  if (pendingRangeSeq && seq === pendingRangeSeq) {
+    pendingRangeSeq = 0;
+    // Record the new page's rows as seen without announcing on a page or page-size change.
+    if (seenRefusalGroups === null) seenRefusalGroups = new Map();
+    for (const r of activity.recent) {
+      if (!r.socket) {
+        const k = refusalGroupKey(r);
+        seenRefusalGroups.set(k, Math.max(seenRefusalGroups.get(k) ?? 0, r.ts));
+      }
+    }
+    announceActivityRange(activity, seq);
+    return;
+  }
+  if (seq < activityPageSeq) return; // stale page response
+  if (refreshSeq !== undefined) {
+    if (refreshSeq < appliedRefreshSeq) return; // stale overlapping refresh
+    appliedRefreshSeq = refreshSeq;
+  }
+  if (activityOffset !== 0) return;
+  announceNewRefusal(activity);
 }
 
 function requestActivityPage(): void {
@@ -584,8 +649,9 @@ let includingAll = false; // "Guard them all again" is at work: a refresh now wo
 async function refresh(force = false): Promise<void> {
   // The activity page this refresh asks for: its answer is drawn only if the person has not moved since (a refresh
   // every 3 s overlaps a click on Next, and its older answer put the page back).
-  const asked = { limit: activityLimit, offset: activityOffset };
+const asked = { limit: activityLimit, offset: activityOffset };
   const askedSeq = activityPageSeq;
+  const refreshSeq = ++activityRefreshSeq;
   const applyLock = byokForm.then((f) => f.beginLockRead()); // placed before the asks: a later read wins
   const [sites, status, activity] = await Promise.all([
     send<SiteView[]>({ type: 'sites:list' }),
@@ -597,7 +663,7 @@ async function refresh(force = false): Promise<void> {
   void applyLock.then((apply) => apply(status.lock));
   siteIcons = new Map(sites.filter((s) => s.iconUrl).map((s) => [s.id, s.iconUrl!]));
   renderCounts(status, sites, activity);
-  if (current) applyActivityResponse(activity, askedSeq);
+  if (current) applyActivityResponse(activity, askedSeq, refreshSeq);
   // Re-render the rest only when the data changed, so an open menu is not rebuilt underneath the reader.
   const signature = JSON.stringify([status.judgeMissing, status.enabled, status.mode, status.attachWhen, status.attachmentActive, status.agentSession, status.judge, status.judgeProblem, status.judgeConsent, status.byokLabel, status.cloud, status.lock, status.storageProblem, status.startupProblem, status.verdictsProblem, status.policyProblem, status.managed, status.managedPending, status.accountRefused, status.agentSetup, status.guardAll, status.allowReadTracking, sites.map((s) => [s.id, s.enabled, s.name, s.iconUrl, s.local, s.account, s.scopes, s.waiting])]);
   if (includingAll || (!force && signature === lastSignature)) return;
