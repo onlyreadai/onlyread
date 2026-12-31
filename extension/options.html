@@ -203,10 +203,10 @@
 
   .demo-again { margin: 14px 0 0; font-size: 13px; color: var(--muted); }
 
-  /* Activity's report button and the report dialog (options/report.ts) */
-  .report-btn { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; border: 0; background: none; color: var(--faint); cursor: pointer; opacity: .55; transition: opacity .15s, color .15s, background .15s; }
-  .row:hover .report-btn, .report-btn:focus-visible { opacity: 1; }
-  .report-btn:hover { color: var(--accent-ink); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  /* Activity's copy and report buttons, and the report dialog (options/report.ts) */
+  .copy-btn, .report-btn { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; border: 0; background: none; color: var(--faint); cursor: pointer; opacity: .55; transition: opacity .15s, color .15s, background .15s; }
+  .row:hover :is(.copy-btn, .report-btn), .copy-btn:focus-visible, .report-btn:focus-visible { opacity: 1; }
+  .copy-btn:hover, .report-btn:hover { color: var(--accent-ink); background: color-mix(in srgb, var(--accent) 10%, transparent); }
   #report-dialog { width: min(520px, calc(100vw - 32px)); max-width: none; }
   #report-selection:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
   #report-selection-count { min-width: 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
