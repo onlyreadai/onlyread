@@ -402,18 +402,23 @@ function whenAgo(ts: number, now: number): HTMLElement {
 }
 const COPY = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>';
 const CHECK = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+/** The refusal copied last and until when its button says so: a refresh draws the rows again in between. */
+let copied = { key: '', until: 0 };
 /** An Activity row's copy button: the refusal's details as plain text, for a bug report or a chat. */
 function copyDetailsButton(a: ActivityItem): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'copy-btn';
-  const show = (svg: string, title: string, label: string) => {
-    button.innerHTML = svg;
-    button.title = title;
-    button.setAttribute('aria-label', label);
-  };
-  const idle = () => show(COPY, 'Copy details', `Copy details: ${a.what} on ${a.siteName}`);
   let timer = 0;
+  const draw = () => {
+    const left = copied.key === a.key ? copied.until - Date.now() : 0;
+    const label = left > 0 ? 'Copied' : `Copy details: ${a.what} on ${a.siteName}`;
+    button.innerHTML = left > 0 ? CHECK : COPY;
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    clearTimeout(timer);
+    if (left > 0) timer = window.setTimeout(draw, left);
+  };
   button.addEventListener('click', async () => {
     const text = [`Site: ${a.siteName}`, `Refused: ${a.what}`, `Time: ${new Date(a.ts).toLocaleString()}`, `Codes: ${a.code}`].join('\n');
     const status = $('activity-save-status');
@@ -421,14 +426,15 @@ function copyDetailsButton(a: ActivityItem): HTMLButtonElement {
       await navigator.clipboard.writeText(text);
     } catch {
       status.textContent = 'Could not copy the details. Allow clipboard access and try again.';
+      copied = { key: '', until: 0 };
+      draw();
       return;
     }
     status.textContent = '';
-    show(CHECK, 'Copied', 'Copied');
-    clearTimeout(timer);
-    timer = window.setTimeout(idle, 1200);
+    copied = { key: a.key, until: Date.now() + 1200 };
+    draw();
   });
-  idle();
+  draw();
   return button;
 }
 function activityRow(a: ActivityItem, now: number): HTMLElement {

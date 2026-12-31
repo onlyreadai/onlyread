@@ -10,6 +10,43 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => { await h.stop(); });
 
+test('"Copied" stays through a redraw of the rows, and goes when the next copy fails', async () => {
+  const o = await h.ctx.newPage();
+  await o.addInitScript(() => {
+    const clipboard = { denied: false };
+    (window as unknown as { clipboard: typeof clipboard }).clipboard = clipboard;
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async () => { if (clipboard.denied) throw new Error('denied'); },
+    } });
+  });
+  await o.goto(`chrome-extension://${new URL(h.sw.url()).host}/options.html#activity`);
+  await expect(o.locator('#activity-list .copy-btn').first()).toBeVisible({ timeout: 15_000 });
+  // The page's clock stands just before a 30 s step: once past it, the next refresh draws every row again.
+  await o.evaluate(() => {
+    const w = window as unknown as { step: number; redrawn: boolean };
+    w.step = (Math.floor(Date.now() / 30_000) + 1) * 30_000;
+    w.redrawn = false;
+    Date.now = () => w.step - 100;
+  });
+  const button = o.locator('#activity-list .copy-btn').first();
+  const idle = (await button.getAttribute('aria-label')) ?? '';
+  expect(idle).toMatch(/^Copy details: /);
+  await button.click();
+  await expect(button).toHaveAttribute('aria-label', 'Copied');
+  await o.evaluate(() => {
+    const w = window as unknown as { step: number; redrawn: boolean };
+    new MutationObserver(() => { w.redrawn = true; }).observe(document.getElementById('activity-list')!, { childList: true });
+    Date.now = () => w.step;
+  });
+  await expect.poll(() => o.evaluate(() => (window as unknown as { redrawn: boolean }).redrawn), { timeout: 10_000 }).toBe(true);
+  expect(await button.getAttribute('aria-label')).toBe('Copied');
+  await o.evaluate(() => { (window as unknown as { clipboard: { denied: boolean } }).clipboard.denied = true; });
+  await button.click();
+  await expect(o.locator('#activity-save-status')).toContainText('Could not copy');
+  expect(await button.getAttribute('aria-label')).toBe(idle);
+  await o.close();
+});
+
 for (const denied of [false, true]) {
   test(`copy a refusal's details with ${denied ? 'refused' : 'allowed'} clipboard access`, async () => {
     const o = await h.ctx.newPage();
