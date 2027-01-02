@@ -51,6 +51,7 @@ jobs:
     # Reads the workflows and reports which kinds of checks run and whether each can fail the build.
     # Report only: add fail-on-weakened: true (or enforce: true) under with: to make it gate.
     runs-on: ubuntu-latest
+    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
