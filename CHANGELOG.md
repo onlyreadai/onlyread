@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Settings reopens on the section you were last on; a link that names a section still wins.
+
 ## [1.1.0] - 2026-12-27
 
 ### Added
